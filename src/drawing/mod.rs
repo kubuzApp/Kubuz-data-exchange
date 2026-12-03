@@ -590,6 +590,42 @@ pub fn write_drawings(view: &View, meta: &Meta) -> Result<DrawingsExport, String
         doc.reserve_page();
     }
 
+    // The key picture of every part sheet: the assembly once, in grey,
+    // as a form; each sheet draws its own part over it.
+    let key_scale = iso.as_ref().filter(|_| rows.len() >= 2).map(|(iso, _)| {
+        let (bw, bh) = (iso.bbox[2] - iso.bbox[0], iso.bbox[3] - iso.bbox[1]);
+        ((sheet::KEY_W - 4.0) / bw.max(1e-6)).min((sheet::KEY_H - 4.0) / bh.max(1e-6))
+    });
+    let mut keys: Vec<Option<sheet::Key>> = Vec::new();
+    if let (Some(ks), Some((iso, _))) = (key_scale, iso.as_ref()) {
+        let bb = iso.bbox;
+        let (kw, kh) = ((bb[2] - bb[0]) * ks, (bb[3] - bb[1]) * ks);
+        let local = |q: [f64; 2]| [(q[0] - bb[0]) * ks, (q[1] - bb[1]) * ks];
+        let mut c = crate::pdf::Content::new();
+        c.caps_butt_joins_round();
+        c.width(0.1);
+        c.stroke_gray(0.6);
+        for pl in &iso.polylines {
+            let pts = flat::thin(pl.iter().map(|q| local(*q)).collect());
+            if pts.len() >= 2 {
+                c.polyline(&pts, false);
+            }
+        }
+        doc.add_form(sheet::KEY_FORM, kw, kh, c);
+        for k in 0..order.len() {
+            let sub: Vec<assembly::Instance> =
+                instances.iter().filter(|i| i.row == k).cloned().collect();
+            let part = assembly::scene(&sub)
+                .and_then(|(sc, _, _)| sc.render(iso::Dir::Iso))
+                .map(|one| {
+                    one.polylines
+                        .iter()
+                        .map(|pl| flat::thin(pl.iter().map(|q| local(*q)).collect()))
+                        .collect::<Vec<_>>()
+                });
+            keys.push(part.map(|part| sheet::Key { w: kw, h: kh, part }));
+        }
+    }
     // The sheets first: they know their folded sizes.
     let mut sheets = Vec::with_capacity(groups.len());
     for (k, &gi) in order.iter().enumerate() {
@@ -606,6 +642,7 @@ pub fn write_drawings(view: &View, meta: &Meta) -> Result<DrawingsExport, String
             weight: rows[k].weight,
             mirror_of: rows[k].mirror_of,
             bom_page: Some(assembly_page),
+            key: keys.get(k).and_then(|x| x.as_ref()),
         };
         let mut report = match &g.blank {
             Some(b) => flat::sheet(&mut doc, b, &info, meta, lang),

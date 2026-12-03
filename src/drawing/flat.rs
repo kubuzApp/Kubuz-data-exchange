@@ -19,7 +19,7 @@ use crate::dxf::blank::{Blank, Seg, P2};
 use crate::pdf::{Content, Doc};
 
 /// ISO 5455 scales, largest first.
-pub(crate) const SCALES: [f64; 9] = [5.0, 2.0, 1.0, 0.5, 0.2, 0.1, 0.05, 0.02, 0.01];
+pub(crate) const SCALES: [f64; 19] = super::sheet::PART_SCALES;
 const SECTION_TITLE_H: f64 = 7.0;
 const TABLE_ROW: f64 = 5.0;
 const TABLE_COLS: [f64; 5] = [8.0, 14.0, 14.0, 12.0, 14.0];
@@ -205,6 +205,8 @@ pub struct SheetInfo<'a> {
     pub mirror_of: Option<usize>,
     /// The parts list's page, which the title block links back to.
     pub bom_page: Option<usize>,
+    /// Where the part sits in the assembly, when the dossier has one.
+    pub key: Option<&'a sheet::Key>,
 }
 
 /// One placed section.
@@ -333,13 +335,14 @@ pub fn plan(
     t: f64,
     notes: &[String],
     lang: Lang,
+    key: bool,
 ) -> Result<Plan, String> {
     let iso = super::iso::isometric(blank, t);
     let (tw, th) = (table_w(blank.bends.len()), table_h(blank.bends.len()));
     let mut best: Option<(f64, Plan)> = None;
     for s in SCALES {
         for (paper, k) in Paper::ALL.into_iter().flat_map(|p| [(p, 0), (p, 1)]) {
-            let remarks = sheet::Remarks::new(paper, notes);
+            let remarks = sheet::Remarks::with_key(paper, notes, key);
             let lo = dims::layout(f, &blank.bends, s, lang);
             // The bend table takes the top right corner: the views go
             // under it or left of it.
@@ -671,7 +674,7 @@ pub fn sheet(
     let f = features(blank);
     let t = info.thickness;
     let note_lines = notes(blank, &f, info, lang, !blank.bends.is_empty());
-    let p = plan(&f, blank, t, &note_lines, lang)?;
+    let p = plan(&f, blank, t, &note_lines, lang, info.key.is_some())?;
     let paper = p.paper;
     let o = p.origin;
     let s = p.s;
@@ -722,6 +725,9 @@ pub fn sheet(
     // What the title block cannot say, in the remarks cell against it;
     // the bend table in the top right corner against the frame.
     p.remarks.draw(&mut c, paper, lang);
+    if let Some(key) = info.key {
+        p.remarks.draw_key(&mut c, paper, key);
+    }
     let [_, _, fx1, fy1] = paper.frame();
     let th = table_h(blank.bends.len());
     let tw = table_w(blank.bends.len());

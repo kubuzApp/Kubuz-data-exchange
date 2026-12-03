@@ -2,7 +2,7 @@
 //! parts seen from the front, from above (below the front view) and from
 //! the left (right of the front view), with the overall length, width
 //! and height and, for every position whose parts stand at one pitch
-//! along an axis, the run `n× p (=total)` from the first to the last
+//! along an axis, the run `n × p (=total)` from the first to the last
 //! centre, chained to the edges (ISO 129-1). A cabinet or a rack
 //! (uprights dividing the front into bays) gets the upright centres
 //! chained above the front view and each bay's levels chained from the
@@ -294,7 +294,7 @@ fn chain(c: &mut Content, pieces: &[(P2, P2, String)], v: P2, level: f64) {
 
 fn run_text(r: &Run) -> String {
     format!(
-        "{}× {} (={})",
+        "{} × {} (={})",
         r.count,
         text::mm_fine(r.pitch),
         text::mm(r.last - r.first)

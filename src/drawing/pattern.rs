@@ -1,10 +1,10 @@
 //! Repeated cut-outs read as a drafter writes them (ISO 129-1:2018, 7.8):
 //! a field of equal holes or cut-outs on a grid (a grating's mesh, a
 //! perforated panel) is located by the centres of its first and last
-//! cells, the spaces between them written once as `8× 33,33 (=266,6)`;
+//! cells, the spaces between them written once as `8 × 33,33 (=266,6)`;
 //! holes on a pitch circle (a flange) are located by the circle's centre
-//! and given by `⌀150` on the circle, `8× ⌀18` on one hole and the
-//! angular spacing `8× 45°`; a slot is located by its centre and given by
+//! and given by `⌀150` on the circle, `8 × ⌀18` on one hole and the
+//! angular spacing `8 × 45°`; a slot is located by its centre and given by
 //! its width and the distance between its end centres.
 
 use super::features::{ends, extremes, outer_loop, seg_len};
@@ -86,28 +86,28 @@ impl Pattern {
         self.centres[self.centres.len() - 1]
     }
 
-    /// What one cell is, and how many: `261× 29 × 29`, `24× ⌀10`,
-    /// `4× 12 × 28 h.o.h.`.
+    /// What one cell is, and how many: `261 × 29 × 29`, `24 × ⌀10`,
+    /// `4 × 12 × 28 h.o.h.`.
     pub fn cell_text(&self, lang: Lang) -> String {
         let n = self.count();
         if let Some(r) = self.circle {
-            return format!("{n}× ⌀{}", text::mm(2.0 * r));
+            return format!("{n} × ⌀{}", text::mm(2.0 * r));
         }
         if let Some((w, l)) = self.slot {
-            return format!("{n}× {}", slot_text(w, l, lang));
+            return format!("{n} × {}", slot_text(w, l, lang));
         }
         format!(
-            "{n}× {} × {}",
+            "{n} × {} × {}",
             text::mm(self.cell[0]),
             text::mm(self.cell[1])
         )
     }
 
-    /// The angular spacing of a pitch circle: `8× 45°`.
+    /// The angular spacing of a pitch circle: `8 × 45°`.
     pub fn step_text(&self) -> Option<String> {
         match self.kind {
             Kind::Polar { step_deg, .. } => {
-                Some(format!("{}× {}", self.count(), text::deg(step_deg)))
+                Some(format!("{} × {}", self.count(), text::deg(step_deg)))
             }
             Kind::Grid { .. } => None,
         }
@@ -415,7 +415,7 @@ mod tests {
         assert_eq!((nx, ny, p.count()), (9, 29, 261));
         assert!((pitch[0] - 33.33).abs() < 1e-9 && (pitch[1] - 33.33).abs() < 1e-9);
         assert!((p.first()[0] - 29.5).abs() < 1e-9 && (p.cell[0] - 29.0).abs() < 1e-9);
-        assert_eq!(p.cell_text(Lang::Nl), "261× 29 × 29");
+        assert_eq!(p.cell_text(Lang::Nl), "261 × 29 × 29");
     }
 
     #[test]
@@ -441,8 +441,8 @@ mod tests {
         };
         assert!((centre[0] - 110.0).abs() < 1e-9 && (r - 75.0).abs() < 1e-9);
         assert!((start_deg - 22.5).abs() < 1e-9 && (step_deg - 45.0).abs() < 1e-9);
-        assert_eq!(p[0].cell_text(Lang::En), "8× ⌀18");
-        assert_eq!(p[0].step_text().as_deref(), Some("8× 45°"));
+        assert_eq!(p[0].cell_text(Lang::En), "8 × ⌀18");
+        assert_eq!(p[0].step_text().as_deref(), Some("8 × 45°"));
     }
 
     #[test]

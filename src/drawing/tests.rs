@@ -44,7 +44,7 @@ fn parts_sharing_a_blank_share_a_sheet() {
 fn every_folded_fixture_becomes_a_sheet_with_views_and_bends() {
     for (name, bends, views) in [
         ("four_down", 8, 3),
-        ("hex_pan", 6, 2),
+        ("hex_pan", 6, 3),
         ("mixed_channel", 2, 4),
         ("deck_splash", 3, 3),
         ("short_flange", 1, 3),
@@ -244,7 +244,7 @@ fn the_balustrade_places_every_bar_and_dimensions_their_pitch() {
         .iter()
         .find(|d| d.kind == "run")
         .expect("run");
-    assert_eq!(run.text, "37× 107,84 (=3990)");
+    assert_eq!(run.text, "37 × 107,84 (=3990)");
     assert_eq!(run.axis, "x");
     assert_eq!(run.count, Some(37));
     assert!((run.first.unwrap() - 5.0).abs() < 1e-6);
@@ -269,7 +269,10 @@ fn the_balustrade_places_every_bar_and_dimensions_their_pitch() {
         .collect();
     assert_eq!(
         runs,
-        [("x", "12× 107,31 (=1287,7)"), ("y", "24× 107,69 (=2584,6)")]
+        [
+            ("x", "12 × 107,31 (=1287,7)"),
+            ("y", "24 × 107,69 (=2584,6)")
+        ]
     );
 }
 
