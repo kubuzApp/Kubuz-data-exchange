@@ -749,7 +749,8 @@ pub fn cover(doc: &mut Doc, page: usize, pages: usize, meta: &Meta, lang: Lang, 
     y -= 3.0;
     let mut table = Table {
         cols: vec![
-            col("", 126.0, false),
+            // As wide as the text block: the same margin left and right.
+            col("", x1 - x0 - 50.0, false),
             col(lang.t("sheet"), 24.0, true),
             col(lang.t("route"), 26.0, false),
         ],

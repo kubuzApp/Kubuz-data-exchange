@@ -152,17 +152,17 @@ const LABELS: &[(&str, [&str; 3])] = &[
     (
         "mill_countersink",
         [
-            "{n}× verzinking ⌀{d} × {a}°, {side}",
-            "{n}× countersink ⌀{d} × {a}°, {side}",
-            "{n}× fraisure ⌀{d} × {a}°, {side}",
+            "{n} × verzinking ⌀{d} × {a}°, {side}",
+            "{n} × countersink ⌀{d} × {a}°, {side}",
+            "{n} × fraisure ⌀{d} × {a}°, {side}",
         ],
     ),
     (
         "mill_pocket",
         [
-            "{n}× kamer of blind gat, diepte {depth}, {side}",
-            "{n}× pocket or blind hole, depth {depth}, {side}",
-            "{n}× poche ou trou borgne, profondeur {depth}, {side}",
+            "{n} × kamer of blind gat, diepte {depth}, {side}",
+            "{n} × pocket or blind hole, depth {depth}, {side}",
+            "{n} × poche ou trou borgne, profondeur {depth}, {side}",
         ],
     ),
     ("side_outer", ["buitenzijde", "outer side", "face extérieure"]),

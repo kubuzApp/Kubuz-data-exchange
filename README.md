@@ -213,21 +213,21 @@ and the exporter puts on it what the drafter does:
   a bigger sheet for its sake): the outer skin folded from the blank's
   zones and bends, visible lines only;
 - **callouts** `⌀d` and `R` next to the feature when the paper around it
-  is free, else in a column at the right; equal sizes are counted, `4× ⌀9`;
+  is free, else in a column at the right; equal sizes are counted, `4 × ⌀9`;
 - **hole patterns** as ISO 129-1 7.8 and ISO 15786 write them, every one
   from its centres: a **field** of six or more equal holes or cut-outs on
   an equally spaced grid (a grating's mesh, a perforated panel) is located
   by the centres of its first and last cell, the chain writes the spaces
-  between them as one run `6× 40 (=240)` (the pitch to a hundredth when a
-  tenth would drift over the field, `28× 33,33 (=933,2)`), and one callout
-  counts the cells, `42× ⌀10` or `261× 29 × 29`; holes on a **pitch
+  between them as one run `6 × 40 (=240)` (the pitch to a hundredth when a
+  tenth would drift over the field, `28 × 33,33 (=933,2)`), and one callout
+  counts the cells, `42 × ⌀10` or `261 × 29 × 29`; holes on a **pitch
   circle** (three or more, equally spaced) are located by the circle's
   centre, the circle is drawn long-dashed dotted with its diameter `⌀150`,
-  the holes are called out `8× ⌀18` with their spacing `8× 45°` under it,
+  the holes are called out `8 × ⌀18` with their spacing `8 × 45°` under it,
   and the first hole's angle from the horizontal is dimensioned when it is
   not on it, `22,5°`; a **slot** is located by its centre and called out by
   its width and the distance between its end centres, `12 × 28 h.o.h.`
-  (`c/c`, `entraxe`), equal slots counted, `2× 12 × 28 h.o.h.`;
+  (`c/c`, `entraxe`), equal slots counted, `2 × 12 × 28 h.o.h.`;
 - **numbered bend lines** with a table in the top-right corner of the
   sheet: angle (deviation from flat), direction (`OP` towards the
   viewer, `NEER` away: the view is the outer skin), inside radius and bend
@@ -262,10 +262,27 @@ holes get `⌀` callouts in the view that looks at them, a bend angle other
 than 90° is drawn between the flanges, every bend carries its number in a
 circle on a view where it is seen (the tags chain when several sit on one
 line), and the same bend table lists angle, direction and inside radius.
+A part without bends (a flat bar, a tube, a strip) is looked at square to
+the face that carries its holes, so the hole pattern is in the front view,
+and no extra view is added that would only show that face from behind. Its
+scale comes from a fine ladder (1:2, 1:3, 1:4, 1:5, 1:6, 1:8, 1:10, 1:12,
+1:15, 1:20 and on), the largest that fits, and the isometric stands under
+or beside the views at that scale when there is room, never smaller than a
+fifth of it. A long part cut at an angle carries its **mitre angle** at
+each cut end, the acute angle between the cut and the long edge (`45°`,
+`60°`). Callouts leave the feature on a leader at 45°, or at 60°, 30° or
+75° when 45° has no room, and counts are written with a space on both
+sides of the sign, `2 × ⌀10,5`. On a thin view the overall dimension
+stands next to the view and the coordinates are written past it.
+
+Every part sheet of a dossier with two or more positions has a **key
+picture** in a fixed cell left of the title block (60 × 40 mm): the whole
+assembly in grey with this sheet's part in black, so the reader sees where
+the part sits.
 A rolled tube shows both diameters. A hollow section (a tube: no bends from
 the kernel, one closed outer skin) is not a bent part: no bend table and no
 bend tags, the wall thickness is dimensioned on the section (`t = 1,5`),
-and its corner radii are counted in one callout (`4× R3`). A flange with a hole that no principal
+and its corner radii are counted in one callout (`4 × R3`). A flange with a hole that no principal
 view looks straight at gets an **auxiliary view** (ISO 128-30) of its own:
 the flange true to shape, titled `AANZICHT A` (with its scale when it is
 smaller), and an arrow with the letter on the front view saying where it
@@ -304,7 +321,7 @@ view under it, left side view right of it, spread over the sheet, without
 view names, at the largest scale that fits, 1:15, 1:25, 1:30, 1:40 and
 1:75 included) with the overall length, width
 and height and, for every position whose parts stand at one pitch along an
-axis (the bars of a balustrade), the run `37× 107,84 (=3990)` from the
+axis (the bars of a balustrade), the run `37 × 107,84 (=3990)` from the
 first centre to the last, chained to the edges (ISO 129-1). A cabinet or
 a rack (uprights dividing the front into bays, each bay holding levels)
 gets the upright centres chained above the front view and each bay's
@@ -552,8 +569,8 @@ of the blank (or the theoretical corner past a relief), a hole centre or a
 bend line, every chain runs from edge to edge, every hole centre, slot centre,
 cut-out, bend line and blank extent is dimensioned, every hole pattern is
 rebuilt from the printed values alone (a field from its first cell and the
-run `n× p (=sum)` on each chain, a pitch circle from its centre, `⌀PCD`,
-`n× ⌀d`, `n× step°` and the first hole's angle) and every centre so
+run `n × p (=sum)` on each chain, a pitch circle from its centre, `⌀PCD`,
+`n × ⌀d`, `n × step°` and the first hole's angle) and every centre so
 rebuilt is a hole of the DXF, every hole and slot size has its callout,
 every bend
 its numbered tag and its row in the table, every section's flange lengths

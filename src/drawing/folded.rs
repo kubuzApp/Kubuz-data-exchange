@@ -30,7 +30,7 @@ use crate::pdf::{font, Content, Doc};
 use crate::step::writer::{cross, sub, unit};
 use crate::view::{Solid, Surface, P3};
 
-const SCALES: [f64; 9] = [5.0, 2.0, 1.0, 0.5, 0.2, 0.1, 0.05, 0.02, 0.01];
+const SCALES: [f64; 19] = super::sheet::PART_SCALES;
 const TABLE_ROW: f64 = 5.0;
 const TABLE_COLS: [f64; 4] = [8.0, 14.0, 14.0, 12.0];
 /// Space between neighbouring views beyond their dimensions.
@@ -394,11 +394,27 @@ fn hollow_wall(
 /// The front view's frame: looking at the base flange's outer skin, the
 /// direction of greatest extent to the right.
 pub fn front_basis(solid: &Solid, a: &Analysis) -> Basis {
-    let d = if let Some(f) = a.flanges.get(a.base) {
+    let mut d = if let Some(f) = a.flanges.get(a.base) {
         f.n
     } else {
         a.rolls[0].1
     };
+    // A part without bends (a tube, a bar, a plate) is looked at where its
+    // holes are: the face with the most of them, so the front view carries
+    // the hole pattern and no extra view is needed for it.
+    if a.bends.is_empty() && !a.flanges.is_empty() {
+        let holes = |f: &Flange| solid.faces[f.face].loops.len().saturating_sub(1);
+        let base_holes = a.flanges.get(a.base).map(holes).unwrap_or(0);
+        if let Some(best) = a
+            .flanges
+            .iter()
+            .max_by(|x, y| holes(x).cmp(&holes(y)).then(x.area.total_cmp(&y.area)))
+        {
+            if holes(best) > base_holes {
+                d = best.n;
+            }
+        }
+    }
     // Facets meeting at sharp folds (a faceted transition): no facet is
     // square to the part, so look along the world axis nearest the base
     // facet, with the longest world axis across to the right.
@@ -1006,6 +1022,59 @@ fn plan_views(
                 },
             ]);
         }
+        // Saw cuts: where a bar or a tube ends on a mitre, the angle
+        // between the cut and the long edge, at the sharp corner.
+        let mut mitres: Vec<AngleDim> = Vec::new();
+        if a.bends.is_empty() && max[0].max(max[1]) >= 3.0 * max[0].min(max[1]) {
+            let long = if max[0] >= max[1] { 0 } else { 1 };
+            let lines: Vec<(P2, P2)> = loops[0]
+                .iter()
+                .filter_map(|sg| match *sg {
+                    Seg::Line { a, b } => Some((a, b)),
+                    _ => None,
+                })
+                .collect();
+            for &(p, q) in &lines {
+                let d = [q[0] - p[0], q[1] - p[1]];
+                if d[0].abs() < 0.5 || d[1].abs() < 0.5 || dist(p, q) < 3.0 {
+                    continue;
+                }
+                for (corner, far) in [(p, q), (q, p)] {
+                    let cut = unit2([far[0] - corner[0], far[1] - corner[1]]);
+                    let edge = lines.iter().find_map(|&(e0, e1)| {
+                        let (near, other) = if dist(e0, corner) < 1e-3 {
+                            (e0, e1)
+                        } else if dist(e1, corner) < 1e-3 {
+                            (e1, e0)
+                        } else {
+                            return None;
+                        };
+                        let along = [other[0] - near[0], other[1] - near[1]];
+                        (along[1 - long].abs() < 1e-6 && along[long].abs() > 3.0)
+                            .then(|| unit2(along))
+                    });
+                    let Some(edge) = edge else { continue };
+                    let value = (cut[0] * edge[0] + cut[1] * edge[1])
+                        .clamp(-1.0, 1.0)
+                        .acos()
+                        .to_degrees();
+                    if !(0.5..=89.5).contains(&value) {
+                        continue;
+                    }
+                    mitres.push(AngleDim {
+                        bend: 0,
+                        corner,
+                        a: edge,
+                        c: cut,
+                        value,
+                        text: text::deg(value),
+                        radius: ANGLE_R,
+                        at: [0.0, 0.0],
+                        box_: [0.0; 4],
+                    });
+                }
+            }
+        }
         for (fi, f) in solid.faces.iter().enumerate() {
             if f.role != "outerSkin" && f.role != "innerSkin" {
                 continue;
@@ -1173,6 +1242,7 @@ fn plan_views(
                 });
             }
         }
+        angles.extend(mitres);
         // A side view that adds nothing beyond the front view is dropped.
         let adds = place == Place::Centre
             || !feat.xs.is_empty()
@@ -1323,7 +1393,13 @@ fn plan_views(
         if solid.faces[fl.face].loops.len() < 2 {
             continue;
         }
-        if views.iter().any(|v| dot(v.proj.basis.d, fl.n) > 0.9999)
+        // On a part without bends a view that looks at the face from
+        // behind shows its through holes just as well.
+        let seen = |v: &ViewPlan| {
+            let k = dot(v.proj.basis.d, fl.n);
+            k > 0.9999 || (a.bends.is_empty() && k < -0.9999)
+        };
+        if views.iter().any(seen)
             || aux_normals.iter().any(|n| dot(*n, fl.n) > 0.9999)
             || aux_normals.len() >= 3
         {
@@ -1788,6 +1864,35 @@ fn plan(
     notes: &[String],
     bends: usize,
     lang: Lang,
+    key: bool,
+) -> Result<Plan, String> {
+    // The largest scale that fits; when it leaves no room for the
+    // pictorial, one of the next two scales that does.
+    let first = plan_at(views, notes, bends, lang, key, &SCALES)?;
+    if first.iso_scale > 0.0 {
+        return Ok(first);
+    }
+    let at = SCALES
+        .iter()
+        .position(|x| (*x - first.s).abs() < 1e-12)
+        .unwrap_or(0);
+    for s in SCALES.iter().skip(at + 1).take(2) {
+        if let Ok(p) = plan_at(views, notes, bends, lang, key, &[*s]) {
+            if p.iso_scale > 0.0 {
+                return Ok(p);
+            }
+        }
+    }
+    plan_at(views, notes, bends, lang, key, &[first.s])
+}
+
+fn plan_at(
+    views: &mut [ViewPlan],
+    notes: &[String],
+    bends: usize,
+    lang: Lang,
+    key: bool,
+    scales: &[f64],
 ) -> Result<Plan, String> {
     // The bend table takes the top right corner against the frame.
     let (tw, th) = (
@@ -1862,7 +1967,7 @@ fn plan(
             cells.push(pick);
         }
     }
-    for s in SCALES {
+    for &s in scales {
         // Every view at the sheet's one scale; only the pictorial may be
         // smaller.
         for s_aux in [s] {
@@ -1900,7 +2005,7 @@ fn plan(
                 if k == 1 && th == 0.0 {
                     continue;
                 }
-                let remarks = sheet::Remarks::new(paper, notes);
+                let remarks = sheet::Remarks::with_key(paper, notes, key);
                 let area = paper.view_area(remarks.above(paper));
                 let [x0, y0, x1, y1] = sheet::beside_corner(area, tw, th)[k];
                 let (aw, ah) = (x1 - x0, y1 - y0);
@@ -1935,90 +2040,6 @@ fn plan(
                     col_w[c] = col_w[c].max(col_left[c] + v.w() * sc + v.margin[2]);
                     row_h[r] = row_h[r].max(row_bottom[r] + v.h() * sc + v.margin[3]);
                 }
-                // The isometric: a free corner, else a column of its own.
-                let iso_v = &views[iso];
-                let iso_sizes =
-                    |sc: f64| (iso_v.w() * sc + 4.0, iso_v.h() * sc + 4.0 + ISO_TITLE_H);
-                let mut iso_cell: Option<(usize, usize)> = None;
-                for (r, c) in [(2usize, 2usize), (0, 2), (2, 0), (0, 0)] {
-                    let taken = (0..iso).any(|i| cell(i) == (c, r));
-                    if row_used[r] && col_used[c] && !taken {
-                        iso_cell = Some((r, c));
-                        break;
-                    }
-                }
-                // The isometric wants half the main scale; a corner takes it
-                // when it fits, else the corner's column and row grow to it,
-                // else it shrinks to the corner.
-                let target = SCALES
-                    .iter()
-                    .copied()
-                    .find(|sc| *sc <= s / 2.0 + 1e-9)
-                    .unwrap_or(s);
-                let fits_in = |sc: f64, r: usize, c: usize, cw: &[f64; 4], rh: &[f64; 4]| {
-                    let (iw, ih) = iso_sizes(sc);
-                    iw <= cw[c] && ih <= rh[r]
-                };
-                let total = |cw: &[f64; 4], rh: &[f64; 4], cu: &[bool; 4], ru: &[bool; 4]| {
-                    let w: f64 = (0..3).filter(|c| cu[*c]).map(|c| cw[c]).sum::<f64>()
-                        + GAP * (cu[..3].iter().filter(|u| **u).count() as f64 - 1.0);
-                    let h: f64 = (0..3).filter(|r| ru[*r]).map(|r| rh[r]).sum::<f64>()
-                        + GAP * (ru[..3].iter().filter(|u| **u).count() as f64 - 1.0);
-                    (w, h)
-                };
-                let (iso_r, iso_c) = match iso_cell {
-                    Some(rc) => rc,
-                    None => [(2usize, 2usize), (2, 1), (2, 0), (0, 2), (0, 1), (0, 0)]
-                        .into_iter()
-                        .find(|&(r, c)| !(0..iso).any(|i| cell(i) == (c, r)))
-                        .unwrap_or((2, 2)),
-                };
-                let mut iso_scale = 0.0;
-                if iso_cell.is_some() && fits_in(target, iso_r, iso_c, &col_w, &row_h) {
-                    iso_scale = target;
-                } else {
-                    let (iw, ih) = iso_sizes(target);
-                    let mut cw = col_w;
-                    let mut rh = row_h;
-                    let mut cu = col_used;
-                    let mut ru = row_used;
-                    cu[iso_c] = true;
-                    ru[iso_r] = true;
-                    cw[iso_c] = cw[iso_c].max(iw);
-                    rh[iso_r] = rh[iso_r].max(ih);
-                    let (w, h) = total(&cw, &rh, &cu, &ru);
-                    if w <= aw && h <= ah {
-                        iso_scale = target;
-                        col_w = cw;
-                        row_h = rh;
-                        col_used = cu;
-                        row_used = ru;
-                    } else if iso_cell.is_some() {
-                        for sc in SCALES.iter().copied().filter(|sc| *sc < target) {
-                            if fits_in(sc, iso_r, iso_c, &col_w, &row_h) {
-                                iso_scale = sc;
-                                break;
-                            }
-                        }
-                    } else {
-                        for sc in SCALES.iter().copied().filter(|sc| *sc < target) {
-                            let (iw, ih) = iso_sizes(sc);
-                            let mut cw = col_w;
-                            let mut rh = row_h;
-                            cw[iso_c] = cw[iso_c].max(iw);
-                            rh[iso_r] = rh[iso_r].max(ih);
-                            let (w, h) = total(&cw, &rh, &cu, &ru);
-                            if w <= aw && h <= ah {
-                                iso_scale = sc;
-                                col_w = cw;
-                                row_h = rh;
-                                col_used = cu;
-                                row_used = ru;
-                                break;
-                            }
-                        }
-                    }
-                }
                 let need_w: f64 = (0..3)
                     .filter(|c| col_used[*c])
                     .map(|c| col_w[c])
@@ -2032,9 +2053,70 @@ fn plan(
                 if need_w > aw || need_h > ah {
                     continue;
                 }
+                // The isometric takes the biggest room the views leave:
+                // a free corner between them, the strip under them or the
+                // strip beside them, at the largest scale that fits there
+                // (never above the views' own scale).
+                let iso_v = &views[iso];
+                let iso_sizes =
+                    |sc: f64| (iso_v.w() * sc + 4.0, iso_v.h() * sc + 4.0 + ISO_TITLE_H);
+                let fit = |w: f64, h: f64| -> f64 {
+                    SCALES
+                        .iter()
+                        .copied()
+                        .filter(|sc| *sc <= s + 1e-9 && *sc >= s / 5.0 - 1e-9)
+                        .find(|sc| {
+                            let (iw, ih) = iso_sizes(*sc);
+                            iw <= w && ih <= h
+                        })
+                        .unwrap_or(0.0)
+                };
+                #[derive(Clone, Copy, PartialEq)]
+                enum Spot {
+                    Cell(usize, usize),
+                    Under,
+                    Beside,
+                }
+                let mut spots: Vec<(Spot, f64)> = Vec::new();
+                for (r, c) in [(2usize, 2usize), (0, 2), (2, 0), (0, 0)] {
+                    let taken = (0..iso).any(|i| cell(i) == (c, r));
+                    if row_used[r] && col_used[c] && !taken {
+                        spots.push((Spot::Cell(r, c), fit(col_w[c], row_h[r])));
+                    }
+                }
+                let wide = need_w / aw >= need_h / ah;
+                let under = (Spot::Under, fit(aw, ah - need_h - GAP));
+                let beside = (Spot::Beside, fit(aw - need_w - GAP, ah));
+                if wide {
+                    spots.extend([under, beside]);
+                } else {
+                    spots.extend([beside, under]);
+                }
+                let mut spot = spots[0];
+                for sp in &spots[1..] {
+                    if sp.1 > spot.1 + 1e-12 {
+                        spot = *sp;
+                    }
+                }
+                let iso_scale = spot.1;
+                let (iw, ih) = if iso_scale > 0.0 {
+                    iso_sizes(iso_scale)
+                } else {
+                    (0.0, 0.0)
+                };
+                let (block_w, block_h) = match spot.0 {
+                    Spot::Under if iso_scale > 0.0 => (need_w.max(iw), need_h + GAP + ih),
+                    Spot::Beside if iso_scale > 0.0 => (need_w + GAP + iw, need_h.max(ih)),
+                    _ => (need_w, need_h),
+                };
+                let bx = x0 + (aw - block_w) / 2.0;
+                let by = y1 - (ah - block_h) / 2.0;
                 // Positions: columns left to right, rows top to bottom.
                 let mut col_x = [0.0f64; 4];
-                let mut x = x0 + (aw - need_w) / 2.0;
+                let mut x = match spot.0 {
+                    Spot::Under => bx + (block_w - need_w) / 2.0,
+                    _ => bx,
+                };
                 for c in 0..3 {
                     if col_used[c] {
                         col_x[c] = x;
@@ -2042,7 +2124,10 @@ fn plan(
                     }
                 }
                 let mut row_y = [0.0f64; 4];
-                let mut y = y1 - (ah - need_h) / 2.0;
+                let mut y = match spot.0 {
+                    Spot::Beside => by - (block_h - need_h) / 2.0,
+                    _ => by,
+                };
                 for r in 0..3 {
                     if row_used[r] {
                         row_y[r] = y - row_h[r];
@@ -2054,12 +2139,14 @@ fn plan(
                     let (c, r) = cell(i);
                     origins.push([col_x[c] + col_left[c], row_y[r] + row_bottom[r]]);
                 }
-                // The isometric centred in its cell.
-                let (iw, ih) = iso_sizes(iso_scale);
-                origins.push([
-                    col_x[iso_c] + (col_w[iso_c] - iw) / 2.0 + 2.0,
-                    row_y[iso_r] + (row_h[iso_r] - ih) / 2.0 + 2.0,
-                ]);
+                origins.push(match spot.0 {
+                    Spot::Cell(r, c) => [
+                        col_x[c] + (col_w[c] - iw) / 2.0 + 2.0,
+                        row_y[r] + (row_h[r] - ih) / 2.0 + 2.0,
+                    ],
+                    Spot::Under => [bx + (block_w - iw) / 2.0 + 2.0, by - block_h + 2.0],
+                    Spot::Beside => [bx + need_w + GAP + 2.0, by - (block_h + ih) / 2.0 + 2.0],
+                });
                 let plan = Plan {
                     paper,
                     s,
@@ -2154,7 +2241,13 @@ pub fn sheet(
         }
     }
     let note_lines = notes(&a, minor, lang);
-    let p = plan(&mut views, &note_lines, a.bends.len(), lang)?;
+    let p = plan(
+        &mut views,
+        &note_lines,
+        a.bends.len(),
+        lang,
+        info.key.is_some(),
+    )?;
     let paper = p.paper;
     let s = p.s;
     let mut c = Content::new();
@@ -2196,6 +2289,9 @@ pub fn sheet(
     // What the title block cannot say, in the remarks cell against it;
     // the bend table in the top right corner against the frame.
     p.remarks.draw(&mut c, paper, lang);
+    if let Some(key) = info.key {
+        p.remarks.draw_key(&mut c, paper, key);
+    }
     let [_, _, fx1, fy1] = paper.frame();
     let th = table_h(a.bends.len());
     let tw: f64 = TABLE_COLS.iter().sum();
@@ -2408,11 +2504,13 @@ pub fn sheet(
                 arrow(&mut c, tip, tangent);
             }
             c.text([o[0] + ang.at[0], o[1] + ang.at[1]], H, 0.0, &ang.text);
-            angle_reports.push(AngleReport {
-                bend: ang.bend,
-                value: ang.value,
-                text: ang.text.clone(),
-            });
+            if ang.bend > 0 {
+                angle_reports.push(AngleReport {
+                    bend: ang.bend,
+                    value: ang.value,
+                    text: ang.text.clone(),
+                });
+            }
             dimensions.push(DimReport {
                 section: None,
                 kind: "angle".into(),

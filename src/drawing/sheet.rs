@@ -22,6 +22,31 @@ pub enum Paper {
     A3,
 }
 
+/// Scales for a part sheet, largest first: the ISO 5455 ones plus the
+/// steps between them, so a part that just misses 1:5 is drawn at 1:6
+/// and not at 1:10 on a half-empty sheet.
+pub const PART_SCALES: [f64; 19] = [
+    5.0,
+    2.0,
+    1.0,
+    1.0 / 2.0,
+    1.0 / 3.0,
+    1.0 / 4.0,
+    1.0 / 5.0,
+    1.0 / 6.0,
+    1.0 / 8.0,
+    1.0 / 10.0,
+    1.0 / 12.0,
+    1.0 / 15.0,
+    1.0 / 20.0,
+    1.0 / 25.0,
+    1.0 / 30.0,
+    1.0 / 40.0,
+    1.0 / 50.0,
+    1.0 / 75.0,
+    1.0 / 100.0,
+];
+
 /// Title block size.
 pub const TB_W: f64 = 180.0;
 pub const TB_H: f64 = 48.0;
@@ -149,14 +174,41 @@ pub fn beside_corner(area: [f64; 4], w: f64, h: f64) -> [[f64; 4]; 2] {
 pub struct Remarks {
     lines: Vec<String>,
     w: f64,
+    /// The sheet also carries the key picture, in a cell left of the
+    /// remarks.
+    key: bool,
+}
+
+/// The key picture's cell: left of the remarks, on top of the title block
+/// on A4 and beside it on A3.
+pub const KEY_W: f64 = 60.0;
+pub const KEY_H: f64 = 40.0;
+/// The form the whole assembly is drawn in once, in grey.
+pub const KEY_FORM: &str = "Key";
+
+/// Where a part sits in the assembly: the assembly's picture is a form
+/// drawn once (grey), `w` × `h` mm; `part` is this sheet's part in the
+/// same picture, drawn black over it.
+pub struct Key {
+    pub w: f64,
+    pub h: f64,
+    pub part: Vec<Vec<[f64; 2]>>,
 }
 
 impl Remarks {
     pub fn new(paper: Paper, notes: &[String]) -> Remarks {
+        Remarks::with_key(paper, notes, false)
+    }
+
+    pub fn with_key(paper: Paper, notes: &[String], key: bool) -> Remarks {
         let notes: Vec<&String> = notes.iter().filter(|n| !n.trim().is_empty()).collect();
         if notes.is_empty() {
-            return Remarks::default();
+            return Remarks {
+                key,
+                ..Remarks::default()
+            };
         }
+        let key_w = if key { KEY_W } else { 0.0 };
         let wrap = |w: f64| -> Vec<String> {
             let mut out = Vec::new();
             for n in &notes {
@@ -182,14 +234,23 @@ impl Remarks {
         };
         match paper {
             Paper::A4 => Remarks {
-                lines: wrap(TB_W),
-                w: TB_W,
+                lines: wrap(TB_W - key_w),
+                w: TB_W - key_w,
+                key,
             },
             Paper::A3 => {
                 let room = ((TB_H - LABEL_H - 2.5) / REMARK_PITCH).floor() as usize;
                 let mut r = Remarks::default();
                 for w in REMARK_WIDTHS {
-                    r = Remarks { lines: wrap(w), w };
+                    // The key's cell needs its room left of the remarks.
+                    if key && w > 150.0 && !r.lines.is_empty() {
+                        break;
+                    }
+                    r = Remarks {
+                        lines: wrap(w),
+                        w,
+                        key,
+                    };
                     if r.lines.len() <= room {
                         break;
                     }
@@ -206,10 +267,52 @@ impl Remarks {
 
     /// The height the cell adds on top of the title block (A4 only).
     pub fn above(&self, paper: Paper) -> f64 {
+        let text = if self.is_empty() {
+            0.0
+        } else {
+            LABEL_H + 2.5 + REMARK_PITCH * self.lines.len() as f64
+        };
         match paper {
-            Paper::A4 if !self.is_empty() => LABEL_H + 2.5 + REMARK_PITCH * self.lines.len() as f64,
+            Paper::A4 if self.key => text.max(KEY_H),
+            Paper::A4 => text,
             _ => 0.0,
         }
+    }
+
+    /// The key picture's cell `[x, y, w, h]`.
+    fn key_cell(&self, paper: Paper) -> [f64; 4] {
+        let (bx, by) = paper.title_block();
+        match paper {
+            Paper::A4 => [bx, by + TB_H, KEY_W, self.above(paper)],
+            Paper::A3 => [bx - self.beside(paper) - KEY_W, by, KEY_W, TB_H],
+        }
+    }
+
+    /// The key picture: the assembly in grey from its form, this sheet's
+    /// part over it in black.
+    pub fn draw_key(&self, c: &mut Content, paper: Paper, key: &Key) {
+        if !self.key {
+            return;
+        }
+        let [x, y, w, h] = self.key_cell(paper);
+        c.width(0.5);
+        c.rect_stroke(x, y, w, h);
+        let o = [x + (w - key.w) / 2.0, y + (h - key.h) / 2.0];
+        let k = 1.0 / 0.028346457;
+        c.raw(&format!(
+            "q {k:.5} 0 0 {k:.5} {:.0} {:.0} cm /{KEY_FORM} Do Q\n",
+            o[0] * crate::pdf::content::UNITS_PER_MM,
+            o[1] * crate::pdf::content::UNITS_PER_MM
+        ));
+        c.width(0.3);
+        c.stroke_gray(0.0);
+        for pl in &key.part {
+            let pts: Vec<[f64; 2]> = pl.iter().map(|q| [o[0] + q[0], o[1] + q[1]]).collect();
+            if pts.len() >= 2 {
+                c.polyline(&pts, false);
+            }
+        }
+        c.width(0.25);
     }
 
     /// The width the cell takes left of the title block (A3 only).
@@ -226,7 +329,7 @@ impl Remarks {
         }
         let (bx, by) = paper.title_block();
         let (x, y, h) = match paper {
-            Paper::A4 => (bx, by + TB_H, self.above(paper)),
+            Paper::A4 => (bx + TB_W - self.w, by + TB_H, self.above(paper)),
             Paper::A3 => (bx - self.w, by, TB_H),
         };
         c.width(0.5);

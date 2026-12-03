@@ -4,7 +4,7 @@
 //! short projection line with the value written along it, measured from
 //! the view's lower-left corner, which carries the origin circle once.
 //! Values that would touch are staggered to a further level. Holes and
-//! radii get one callout per size (`4× ⌀9`, `2× R5`) with a leader to one
+//! radii get one callout per size (`4 × ⌀9`, `2 × R5`) with a leader to one
 //! member; bend lines a numbered tag beside their end.
 //!
 //! Everything here is in paper millimetres relative to the model origin's
@@ -157,19 +157,36 @@ pub fn layout_clear(f: &Features, s: f64, lang: text::Lang, clear: [f64; 2]) -> 
     let _ = lang;
     let (xs, x_levels, x_lmax) = labels(&f.xs, s, true, f.max[0]);
     let (ys, y_levels, y_lmax) = labels(&f.ys, s, false, f.max[1]);
-    let (x_tick, y_tick) = (TICK + clear[1], TICK + clear[0]);
+    let (mut x_tick, mut y_tick) = (TICK + clear[1], TICK + clear[0]);
+    // A view too thin for a value to stand between the overall
+    // dimension's two extension lines: the overall line goes next to the
+    // view and the coordinates are written past it.
+    let squeezed = |ls: &[Label], size: f64| {
+        ls.iter().any(|l| l.overall)
+            && ls
+                .iter()
+                .any(|l| !l.overall && l.p - 0.5 - H < 0.5 && l.p + 0.5 + H > size - 0.5)
+    };
+    let x_far = squeezed(&xs, f.max[0] * s);
+    let y_far = squeezed(&ys, f.max[1] * s);
     // The overall dimension lines: at the usual distance, or past the
     // coordinates written between the view and them.
-    let x_line = if x_levels == 0 {
+    let x_line = if x_levels == 0 || x_far {
         D.max(clear[1] + H + 3.5)
     } else {
         x_tick + 1.0 + x_levels as f64 * (x_lmax + 2.0) + H + 2.5
     };
-    let y_line = if y_levels == 0 {
+    let y_line = if y_levels == 0 || y_far {
         D.max(clear[0] + 3.0)
     } else {
         y_tick + 1.0 + y_levels as f64 * (y_lmax + 2.0) + 3.0
     };
+    if x_far {
+        x_tick = x_line + OVERSHOOT + 0.5;
+    }
+    if y_far {
+        y_tick = y_line + OVERSHOOT + 0.5;
+    }
     let w = f.max[0] * s;
     let h = f.max[1] * s;
 
@@ -225,71 +242,90 @@ pub fn layout_clear(f: &Features, s: f64, lang: text::Lang, clear: [f64; 2]) -> 
         let n = members.len();
         let sym = if *kind == "diameter" { "⌀" } else { "R" };
         let t = if n > 1 {
-            format!("{n}× {sym}{}", text::mm(*value))
+            format!("{n} × {sym}{}", text::mm(*value))
         } else {
             format!("{sym}{}", text::mm(*value))
         };
         let tw = font::width(&t, H);
-        // The member nearest the top right, where a callout reads best.
-        let (anchor, centre) = *members
-            .iter()
-            .max_by(|a, b| (a.1[0] + 0.25 * a.1[1]).total_cmp(&(b.1[0] + 0.25 * b.1[1])))
-            .unwrap();
-        let r = ((anchor[0] - centre[0]).powi(2) + (anchor[1] - centre[1]).powi(2)).sqrt() * s;
-        let pc = [centre[0] * s, centre[1] * s];
-        // Where the leader may leave the feature: a hole from four
-        // diagonals, an arc only through the arc itself.
-        let dirs: Vec<P2> = if *kind == "diameter" {
-            let k = std::f64::consts::FRAC_1_SQRT_2;
-            vec![[k, k], [-k, k], [k, -k], [-k, -k]]
-        } else {
-            let arc = f
-                .arcs
-                .iter()
-                .find(|a| dist(a.c, centre) < 1e-9 && (a.r - r / s).abs() < 1e-6)
-                .cloned();
-            match arc {
-                Some(a) => {
-                    let sweep = (a.end - a.start).rem_euclid(360.0);
-                    let sweep = if sweep < 1e-9 { 360.0 } else { sweep };
-                    [0.5, 0.25, 0.75]
+        // The members, the one nearest the top right first: a callout
+        // reads best there. The leader leaves a hole at 45°, else at
+        // another multiple of 15°, and grows until its text finds room.
+        let mut order: Vec<(P2, P2)> = members.clone();
+        order.sort_by(|a, b| (b.1[0] + 0.25 * b.1[1]).total_cmp(&(a.1[0] + 0.25 * a.1[1])));
+        let mut placed: Option<(P2, P2, P2, P2)> = None;
+        'search: for reach in [1.0, 2.0, 3.5, 6.0, 10.0] {
+            for &(anchor, centre) in order.iter().take(4) {
+                let r =
+                    ((anchor[0] - centre[0]).powi(2) + (anchor[1] - centre[1]).powi(2)).sqrt() * s;
+                let pc = [centre[0] * s, centre[1] * s];
+                let dirs: Vec<P2> = if *kind == "diameter" {
+                    let mut v = Vec::new();
+                    for deg in [45.0f64, 60.0, 30.0, 75.0] {
+                        let (sn, cs) = deg.to_radians().sin_cos();
+                        v.extend([[cs, sn], [-cs, sn], [cs, -sn], [-cs, -sn]]);
+                    }
+                    v
+                } else {
+                    let arc = f
+                        .arcs
                         .iter()
-                        .map(|t| {
-                            let ang = (a.start + sweep * t).to_radians();
-                            [ang.cos(), ang.sin()]
-                        })
-                        .collect()
+                        .find(|a| dist(a.c, centre) < 1e-9 && (a.r - r / s).abs() < 1e-6)
+                        .cloned();
+                    match arc {
+                        Some(a) => {
+                            let sweep = (a.end - a.start).rem_euclid(360.0);
+                            let sweep = if sweep < 1e-9 { 360.0 } else { sweep };
+                            [0.5, 0.25, 0.75]
+                                .iter()
+                                .map(|t| {
+                                    let ang = (a.start + sweep * t).to_radians();
+                                    [ang.cos(), ang.sin()]
+                                })
+                                .collect()
+                        }
+                        None => vec![],
+                    }
+                };
+                for u in dirs {
+                    let len = r + LEADER * reach;
+                    let end = [pc[0] + u[0] * len, pc[1] + u[1] * len];
+                    let at = if u[0] >= 0.0 {
+                        [end[0] + 1.0, end[1] - H / 2.0]
+                    } else {
+                        [end[0] - 1.0 - tw, end[1] - H / 2.0]
+                    };
+                    let bx = [at[0] - 0.8, at[1] - 0.8, at[0] + tw + 0.8, at[1] + H + 0.8];
+                    if bx[0] < 0.0 || bx[1] < 0.0 {
+                        continue;
+                    }
+                    if obstacles.iter().any(|p| inside(bx, *p))
+                        || boxes.iter().any(|b| overlap(bx, *b))
+                    {
+                        continue;
+                    }
+                    // A longer leader may not run through a value.
+                    if reach > 1.0 {
+                        let mut pts = Vec::new();
+                        sample_line(pc, end, &mut pts);
+                        if pts.iter().any(|p| boxes.iter().any(|b| inside(*b, *p))) {
+                            continue;
+                        }
+                    }
+                    let from = if u[0] >= 0.0 {
+                        [at[0] - 0.8, at[1] + H / 2.0]
+                    } else {
+                        [at[0] + tw + 0.8, at[1] + H / 2.0]
+                    };
+                    placed = Some((at, from, anchor, centre));
+                    break 'search;
                 }
-                None => vec![],
             }
-        };
-        let mut placed: Option<(P2, P2)> = None;
-        for u in dirs {
-            let end = [pc[0] + u[0] * (r + LEADER), pc[1] + u[1] * (r + LEADER)];
-            let at = if u[0] >= 0.0 {
-                [end[0] + 1.0, end[1] - H / 2.0]
-            } else {
-                [end[0] - 1.0 - tw, end[1] - H / 2.0]
-            };
-            let bx = [at[0] - 0.8, at[1] - 0.8, at[0] + tw + 0.8, at[1] + H + 0.8];
-            if bx[0] < 0.0 || bx[1] < 0.0 {
-                continue;
-            }
-            if obstacles.iter().any(|p| inside(bx, *p)) || boxes.iter().any(|b| overlap(bx, *b)) {
-                continue;
-            }
-            let from = if u[0] >= 0.0 {
-                [at[0] - 0.8, at[1] + H / 2.0]
-            } else {
-                [at[0] + tw + 0.8, at[1] + H / 2.0]
-            };
-            placed = Some((at, from));
-            break;
         }
-        let (at, from) = placed.unwrap_or_else(|| {
+        let (at, from, anchor, centre) = placed.unwrap_or_else(|| {
+            let (anchor, centre) = order[0];
             let at = [w + CALLOUT_GAP, h - H - CALLOUT_PITCH * column as f64];
             column += 1;
-            (at, [at[0] - 0.8, at[1] + H / 2.0])
+            (at, [at[0] - 0.8, at[1] + H / 2.0], anchor, centre)
         });
         boxes.push([at[0] - 0.8, at[1] - 0.8, at[0] + tw + 0.8, at[1] + H + 0.8]);
         callouts.push(Callout {
@@ -373,7 +409,13 @@ pub fn layout_clear(f: &Features, s: f64, lang: text::Lang, clear: [f64; 2]) -> 
     }
 
     let mut left = y_line + H + 3.0;
-    let bottom = x_line + OVERSHOOT + 1.5;
+    let mut bottom = x_line + OVERSHOOT + 1.5;
+    if y_far {
+        left = left.max(y_tick + 1.0 + y_levels as f64 * (y_lmax + 2.0) + 1.0);
+    }
+    if x_far {
+        bottom = bottom.max(x_tick + 1.0 + x_levels as f64 * (x_lmax + 2.0) + 1.0);
+    }
     let mut right_m: f64 = 3.0;
     if !right.is_empty() {
         right_m = right_m.max(OVERSHOOT + 1.5 + 2.0 * TAG_R + 1.0);
@@ -568,9 +610,13 @@ enum Fit {
     TextOut,
 }
 
-fn fit(text: &str, len: f64) -> Fit {
+fn fit(text: &str, len: f64, far: bool) -> Fit {
     let tw = font::width(text, H);
-    if tw + 2.0 * ARROW + 2.0 <= len {
+    // Coordinates written past the dimension line cross it between the
+    // projection lines, so the value stands past the end.
+    if far {
+        Fit::TextOut
+    } else if tw + 2.0 * ARROW + 2.0 <= len {
         Fit::Inside
     } else if tw + 1.5 <= len {
         Fit::ArrowsOut
@@ -592,7 +638,7 @@ fn label_boxes_of(
         let w = font::width(&l.text, H);
         if l.overall {
             let y = -x_line + 1.0;
-            if fit(&l.text, l.p) == Fit::TextOut {
+            if fit(&l.text, l.p, tick[0] > x_line) == Fit::TextOut {
                 v.push([l.p + ARROW + 1.0, y, l.p + ARROW + 1.0 + w, y + H]);
             } else {
                 v.push([l.p / 2.0 - w / 2.0, y, l.p / 2.0 + w / 2.0, y + H]);
@@ -607,7 +653,7 @@ fn label_boxes_of(
         let w = font::width(&l.text, H);
         if l.overall {
             let x = -y_line - 1.0;
-            if fit(&l.text, l.p) == Fit::TextOut {
+            if fit(&l.text, l.p, tick[1] > y_line) == Fit::TextOut {
                 v.push([x - H, l.p + ARROW + 1.0, x, l.p + ARROW + 1.0 + w]);
             } else {
                 v.push([x - H, l.p / 2.0 - w / 2.0, x, l.p / 2.0 + w / 2.0]);
@@ -678,7 +724,7 @@ pub fn draw(lo: &Layout, f: &Features, c: &mut Content, o: P2) {
             c.line(pp([0.0, -1.0]), pp([0.0, yd - OVERSHOOT]));
             c.line([o[0] + l.p, top], pp([l.p, yd - OVERSHOOT]));
             let tw = font::width(&l.text, H);
-            match fit(&l.text, l.p) {
+            match fit(&l.text, l.p, lo.x_tick > lo.x_line) {
                 Fit::Inside => {
                     c.line(pp([0.0, yd]), pp([l.p, yd]));
                     arrow(c, pp([0.0, yd]), [-1.0, 0.0]);
@@ -722,7 +768,7 @@ pub fn draw(lo: &Layout, f: &Features, c: &mut Content, o: P2) {
             c.line(pp([-1.0, 0.0]), pp([xd - OVERSHOOT, 0.0]));
             c.line([right, o[1] + l.p], pp([xd - OVERSHOOT, l.p]));
             let tw = font::width(&l.text, H);
-            match fit(&l.text, l.p) {
+            match fit(&l.text, l.p, lo.y_tick > lo.y_line) {
                 Fit::Inside => {
                     c.line(pp([xd, 0.0]), pp([xd, l.p]));
                     arrow(c, pp([xd, 0.0]), [0.0, -1.0]);

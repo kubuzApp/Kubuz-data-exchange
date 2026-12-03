@@ -18,14 +18,14 @@ its own reader, and never trusts the report for a fact it can check:
   every value is the gap between two stations (no invented numbers);
 * every bend line, hole centre, slot centre and blank extent is a station
   of a chain in its direction; a chain may write equal spaces as one run
-  `6× 40 (=240)` whose count times pitch is the gap;
+  `6 × 40 (=240)` whose count times pitch is the gap;
 * every hole diameter and slot size has a callout counting the features
-  of that size (`⌀26`, `8× ⌀18`, `2× 12 × 28 h.o.h.`);
+  of that size (`⌀26`, `8 × ⌀18`, `2 × 12 × 28 h.o.h.`);
 * every hole pattern is rebuilt from the printed values alone and every
   centre so rebuilt is a feature of the DXF: a field (six or more equal
   features on a grid) from the centre of its first cell and the runs on
   the chains, holes on a pitch circle (three or more, equally spaced)
-  from the circle's centre, `⌀PCD`, `n× ⌀d`, the spacing `n× step°` and
+  from the circle's centre, `⌀PCD`, `n × ⌀d`, the spacing `n × step°` and
   the first hole's angle from +x when it is not on the axis;
 * every bend line has a numbered tag, and its note when the report
   claims one;
@@ -124,14 +124,14 @@ def deg_text(v):
 
 
 def run_text(k, pitch, total):
-    """Equal spaces on a chain as ISO 129-1 writes them: `6× 40 (=240)`."""
-    return f"{k}× {fine_text(pitch)} (={mm_text(total)})"
+    """Equal spaces on a chain as ISO 129-1 writes them: `6 × 40 (=240)`."""
+    return f"{k} × {fine_text(pitch)} (={mm_text(total)})"
 
 
 def parse_run(txt):
     """(count, pitch, total) of a run text, else None."""
     try:
-        k, rest = txt.split("× ", 1)
+        k, rest = txt.split(" × ", 1)
         pitch, total = rest.split(" (=", 1)
         if not total.endswith(")"):
             return None
@@ -806,7 +806,7 @@ def flat_problems(sheet, d, words, folded_solid, scale=1.0):
                 problems.append(f"{label}: value {txt} is not the gap between its stations")
             run = parse_run(txt)
             if run is not None:
-                # Equal spaces: `6× 40 (=240)`, the sum the gap and the
+                # Equal spaces: `6 × 40 (=240)`, the sum the gap and the
                 # count times the pitch the gap too (ISO 129-1 7.8.1).
                 k, pitch, total = run
                 if txt != run_text(k, pitch, v) or abs(k * pitch - v) > 0.005 * k + 1e-6:
@@ -832,7 +832,7 @@ def flat_problems(sheet, d, words, folded_solid, scale=1.0):
     # the number and diameter of the holes, their angular spacing and the
     # first hole's angle from +x when it is not on the axis; six or more
     # equal features on a grid by the first and last cell's centres with
-    # the spaces as a run `n× p (=sum)` on the chains. The judge rebuilds
+    # the spaces as a run `n × p (=sum)` on the chains. The judge rebuilds
     # every centre from the printed values and finds it in the DXF.
     slot_rows = slots(d)
     slot_pts = {id(row[4]) for row in slot_rows}
@@ -863,7 +863,7 @@ def flat_problems(sheet, d, words, folded_solid, scale=1.0):
         else:
             wants = [one]
         if n > 1:
-            wants = [f"{n}× {w}" for w in wants]
+            wants = [f"{n} × {w}" for w in wants]
         return wants
 
     def reconstruct(label, want, have, tol):
@@ -898,7 +898,7 @@ def flat_problems(sheet, d, words, folded_solid, scale=1.0):
             if not located((1.0, 0.0), c[0]) or not located((0.0, 1.0), c[1]):
                 problems.append(f"{label}: centre ({mm_text(c[0])}, {mm_text(c[1])}) not located")
             pcd = f"⌀{mm_text(2 * r)}"
-            spacing = f"{n}× {deg_text(step)}"
+            spacing = f"{n} × {deg_text(step)}"
             printed = {"pitch": pcd, "spacing": spacing}
             if start > 0.0:
                 printed["angle"] = deg_text(start)
@@ -911,7 +911,7 @@ def flat_problems(sheet, d, words, folded_solid, scale=1.0):
                 problems.append(f"{label}: an angle is drawn for a hole on the axis")
             # Rebuild the holes from what is printed.
             r2 = parse_mm(pcd[1:]) / 2.0
-            step2 = parse_mm(spacing.split("× ")[1].rstrip("°"))
+            step2 = parse_mm(spacing.split(" × ")[1].rstrip("°"))
             start2 = parse_mm(printed["angle"].rstrip("°")) if "angle" in printed else 0.0
             want = [arc_point(c, r2, start2 + step2 * k) for k in range(n)]
             reconstruct(label, want, centres, SAME + 0.05 + r * math.radians(0.05))
@@ -969,7 +969,7 @@ def flat_problems(sheet, d, words, folded_solid, scale=1.0):
             problems.append(f"bend line {nr} not dimensioned")
 
     # Callouts of the features outside any pattern: one per size,
-    # counting them (`⌀26`, `2× 12 × 28 h.o.h.`).
+    # counting them (`⌀26`, `2 × 12 × 28 h.o.h.`).
     for key, n in lone.items():
         if key[0] == "cutout":
             continue
@@ -1397,7 +1397,7 @@ def folded_problems(sheet, view, words):
                         f"hole ⌀{mm_text(2 * rad)} at ({mm_text(c[0])}, {mm_text(c[1])}, {mm_text(c[2])}) not located along ({a[0]:g}, {a[1]:g}, {a[2]:g})"
                     )
             dia = mm_text(2 * rad)
-            if not any(w == f"⌀{dia}" or (w.endswith(f"× ⌀{dia}")) for w in words):
+            if not any(w == f"⌀{dia}" or (w.endswith(f" × ⌀{dia}")) for w in words):
                 problems.append(f"no callout for ⌀{dia}")
 
     # Bends: table rows, tags and non-90° angles.

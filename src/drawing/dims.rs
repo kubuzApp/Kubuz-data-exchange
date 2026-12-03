@@ -13,8 +13,8 @@
 //! value is written once, above its dimension line; where it does not fit
 //! between the extension lines it is raised, or set beyond the end of the
 //! chain. Internal points of a chain carry a dot, the ends an arrowhead
-//! (3 × 0,75 mm). Holes and radii get one callout per size (`4× ⌀9`,
-//! `2× R5`) with a leader to one member; a bend line carries its note
+//! (3 × 0,75 mm). Holes and radii get one callout per size (`4 × ⌀9`,
+//! `2 × R5`) with a leader to one member; a bend line carries its note
 //! (`NEER 90° R1,5`) and a numbered tag at its far end.
 //!
 //! Everything here is in paper millimetres relative to the model origin's
@@ -69,7 +69,7 @@ pub struct Station {
     /// The extension line starts right at `from` (a bend line's end).
     pub no_gap: bool,
     /// From here to the next station run this many equal spaces of this
-    /// pitch (the cells of a field), written once: `8× 33,33 (=266,6)`.
+    /// pitch (the cells of a field), written once: `8 × 33,33 (=266,6)`.
     pub run: Option<(usize, f64)>,
 }
 
@@ -813,7 +813,7 @@ pub fn layout(f: &Features, blank_bends: &[BendLine], s: f64, lang: Lang) -> Lay
             let n = members.len();
             let sym = if kind == "diameter" { "⌀" } else { "R" };
             let text = if n > 1 {
-                format!("{n}× {sym}{}", text::mm(value))
+                format!("{n} × {sym}{}", text::mm(value))
             } else {
                 format!("{sym}{}", text::mm(value))
             };
@@ -852,7 +852,7 @@ pub fn layout(f: &Features, blank_bends: &[BendLine], s: f64, lang: Lang) -> Lay
     for (w, l, members) in slot_groups {
         let n = members.len();
         let one = slot_text(w, l, lang);
-        let text = if n > 1 { format!("{n}× {one}") } else { one };
+        let text = if n > 1 { format!("{n} × {one}") } else { one };
         let far = members
             .iter()
             .max_by(|a, b| (a.1[0] + 0.25 * a.1[1]).total_cmp(&(b.1[0] + 0.25 * b.1[1])))
@@ -1545,7 +1545,7 @@ fn place_texts(ch: &mut Chain, s: f64, boxes: &mut Vec<[f64; 4]>, lines: &[[P2; 
                 // ISO 129-1 7.8.1: the number of spaces, the pitch, and
                 // their sum as an auxiliary dimension.
                 Some((n, pitch)) if (gap - n as f64 * pitch).abs() <= 0.1 => {
-                    format!("{n}× {} (={})", text::mm_fine(pitch), text::mm(gap))
+                    format!("{n} × {} (={})", text::mm_fine(pitch), text::mm(gap))
                 }
                 _ => text::mm(gap),
             }
