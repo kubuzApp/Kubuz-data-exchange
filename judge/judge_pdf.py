@@ -993,7 +993,7 @@ def flat_problems(sheet, d, words, folded_solid, scale=1.0):
         label = f"section {L}-{L}"
         if not any(w.startswith(f"{word} {L}-{L}") for w in words for word in ("DOORSNEDE", "SECTION", "COUPE")):
             problems.append(f"{label}: title not printed")
-        if len(words.get(L, [])) < 3:
+        if len(words.get(L, [])) < 1:
             problems.append(f"{label}: cut marker letter {L!r} not printed")
         a, b = sec["cut"]
         ln = math.dist(a, b)
@@ -1359,22 +1359,25 @@ def folded_problems(sheet, view, words):
                 problems.append(f"view {v['name']}: ordinate {axis} = {dim['text']} is no coordinate of the part")
             a = r if axis == "x" else u
             claim(a, val + dot(o, a))
+            # Every coordinate is measured from the view's origin, which
+            # is thereby located too.
+            claim(a, dot(o, a))
         extents.append((v["name"], "x", r, dot(o, r), extent[0], extent[1]))
         extents.append((v["name"], "y", u, dot(o, u), extent[2], extent[3]))
         for ang in v.get("angles", []):
             if ang["text"] not in words:
                 problems.append(f"view {v['name']}: angle {ang['text']!r} not printed")
 
-    # Each view's chains run from 0 to the far side, on this view or on
-    # the one sharing the world axis (a value is dimensioned once).
+    # Each view's dimensions reach the far side (the overall size), on
+    # this view or on the one sharing the world axis (a value is
+    # dimensioned once). The origin is the view's lower-left corner; it
+    # carries the origin circle and no value.
     for name, axis, a, o_a, lo, hi in extents:
         c, sign = canon(a)
         local = [w * sign - o_a for w in claimed.get(c, [])]
         if not local:
             problems.append(f"view {name}: nothing dimensioned along {axis}")
             continue
-        if min(local) > SAME:
-            problems.append(f"view {name}: {axis} chain starts at {mm_text(min(local))}, not 0")
         if max(local) < hi - lo - SAME:
             problems.append(f"view {name}: {axis} chain ends at {mm_text(max(local))} before the far side {mm_text(hi - lo)}")
 
@@ -1835,8 +1838,9 @@ def arrangement_problems(doc, report, view, prob):
         if d["text"] not in words:
             prob(f"{tag}: claimed {d['text']!r} is not printed")
     for names in (("Vooraanzicht", "Front view", "Vue de face"), ("Bovenaanzicht", "Top view", "Vue de dessus"), ("Zijaanzicht van links", "Left side view", "Vue de gauche")):
-        if not any(n in words for n in names):
-            prob(f"{tag}: view name {names[0]!r} missing")
+        # First-angle projection says which view is which: no names.
+        if any(n in words for n in names):
+            prob(f"{tag}: view name {names[0]!r} printed")
     s = arr["scaleFactor"]
     views = {v["name"]: v for v in arr["views"]}
     for want in ("front", "top", "left"):

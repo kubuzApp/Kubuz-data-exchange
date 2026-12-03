@@ -495,22 +495,22 @@ pub fn write_drawings(view: &View, meta: &Meta) -> Result<DrawingsExport, String
     let bend_notes = [lang.t("bend_list_note")];
     let bom_notes = [lang.t("balloon_note"), lang.t("order_note")];
     let a3_cap = {
-        let (_, area) = lists::begin(sheet::Paper::A3, lang, "", "", &bom_notes);
+        let area = lists::table_box(sheet::Paper::A3, &bom_notes);
         lists::Table::capacity(area[3] - area[1])
     };
     let a4_cap = {
-        let (_, area) = lists::begin(sheet::Paper::A4, lang, "", "", &bom_notes);
+        let area = lists::table_box(sheet::Paper::A4, &bom_notes);
         lists::Table::capacity(area[3] - area[1])
     };
     let has_cut = rows.iter().any(|r| r.blank.is_some());
     let has_bends = rows.iter().any(|r| !r.bends.is_empty());
     let laser_pages = if has_cut {
-        lists::table_page_count(&laser, lang, &laser_notes)
+        lists::table_page_count(&laser, &laser_notes)
     } else {
         0
     };
     let bend_pages = if has_bends {
-        lists::table_page_count(&bend, lang, &bend_notes)
+        lists::table_page_count(&bend, &bend_notes)
     } else {
         0
     };
@@ -603,6 +603,7 @@ pub fn write_drawings(view: &View, meta: &Meta) -> Result<DrawingsExport, String
             part_ids: &g.part_ids,
             material: &g.material,
             thickness: g.thickness,
+            weight: rows[k].weight,
             mirror_of: rows[k].mirror_of,
             bom_page: Some(assembly_page),
         };
@@ -784,14 +785,10 @@ pub fn write_drawings(view: &View, meta: &Meta) -> Result<DrawingsExport, String
             // Overflow of the parts list on A4.
             for (k, r) in bom_overflow.iter().enumerate() {
                 let page = assembly_page + 1 + k;
-                let caption = if overview_bom.is_none() && k == 0 {
-                    lang.t("bom").to_string()
-                } else {
-                    format!("{} ({})", lang.t("bom"), lang.t("continued"))
-                };
-                let (mut c, area) = lists::begin(sheet::Paper::A4, lang, &caption, "", &bom_notes);
-                let x = area[0] + (area[2] - area[0] - bom.width()) / 2.0;
-                bom.draw(&mut c, &mut doc, page, x.max(area[0]), area[3], r.clone());
+                let (mut c, _) = lists::begin(sheet::Paper::A4, lang, &bom_notes);
+                let area = lists::table_box(sheet::Paper::A4, &bom_notes);
+                let x = (area[2] - bom.width()).max(area[0]);
+                bom.draw(&mut c, &mut doc, page, x, area[3], r.clone());
                 lists::finish(
                     &mut doc,
                     page,
@@ -843,7 +840,6 @@ pub fn write_drawings(view: &View, meta: &Meta) -> Result<DrawingsExport, String
             meta,
             lang,
             &laser,
-            lang.t("laser_list"),
             lang.t("laser_title"),
             &laser_notes,
         );
@@ -862,7 +858,6 @@ pub fn write_drawings(view: &View, meta: &Meta) -> Result<DrawingsExport, String
             meta,
             lang,
             &bend,
-            lang.t("bend_list"),
             lang.t("bend_title"),
             &bend_notes,
         );

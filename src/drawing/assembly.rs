@@ -342,14 +342,14 @@ pub fn sheet(
 ) -> AssemblyReport {
     let paper = Paper::A3;
     let notes = [lang.t("balloon_note"), lang.t("order_note")];
-    let (mut c, area) = lists::begin(paper, lang, &pg.caption, &pg.sub, &notes);
-    // The parts list, right, above the title block; without one the
-    // picture takes the sheet's width.
-    let (tbx, _) = paper.title_block();
+    let (mut c, area) = lists::begin(paper, lang, &notes);
+    // The parts list in the top right corner, against the frame; without
+    // one the picture takes the sheet's width.
+    let [_, _, fx1, fy1] = paper.frame();
     let (bx, bom_bottom) = match bom {
         Some((bom, range)) => {
-            let bx = tbx + sheet::TB_W - bom.width();
-            (bx, bom.draw(&mut c, doc, page, bx, area[3], range))
+            let bx = fx1 - bom.width();
+            (bx, bom.draw(&mut c, doc, page, bx, fy1, range))
         }
         None => (area[2] + 6.0, area[1]),
     };
@@ -381,7 +381,7 @@ pub fn sheet(
     let py0 = area[1] + my;
     let py1 = area[3] - my;
     let (mw, mh) = (iso.bbox[2] - iso.bbox[0], iso.bbox[3] - iso.bbox[1]);
-    let s = super::flat::SCALES
+    let s = sheet::OVERVIEW_SCALES
         .iter()
         .copied()
         .find(|s| mw * s <= px1 - px0 && mh * s <= py1 - py0)
@@ -399,8 +399,6 @@ pub fn sheet(
         origin[1] + iso.bbox[3] * s,
     ];
     draw_lines(&mut c, iso, &pm, &wide, None);
-    // Scale under the caption, left.
-    c.text([area[0] + 1.0, area[3] - 4.0], 3.5, 0.0, &scale_text);
 
     // Which marked rows are too small to point at: they go to a detail
     // view when there is room for one beside the parts list.
@@ -421,13 +419,67 @@ pub fn sheet(
         .filter(|r| !detail_on || !tiny.contains(r))
         .collect();
 
+    // The detail circle on the main picture: around the spot where most
+    // of the small parts sit together. The balloons keep clear of it.
+    let marked_key =
+        |obj: usize, set: &[usize]| owner_row.get(obj).copied().filter(|r| set.contains(r));
+    let mut best: Option<(usize, P2)> = None;
+    let mut rm = 0.0;
+    if detail_on {
+        // Candidate centres: every small part's anchor, by instance.
+        let tiny_anchor = balloons::anchors(iso, &|o| marked_key(o, &tiny), &pm, bbox);
+        // Model radius around a centre on the picture plane: enough for a
+        // few of the small parts, at least a hand's width.
+        let biggest = tiny.iter().map(|&r| size[r]).fold(0.0, f64::max) / s;
+        rm = (biggest * 4.0).clamp(30.0, 150.0);
+        let inv = |p: P2| [(p[0] - origin[0]) / s, (p[1] - origin[1]) / s];
+        // Pick the centre that holds the most different small parts.
+        for (_, a) in &tiny_anchor {
+            let cm = inv(*a);
+            let mut held = std::collections::HashSet::new();
+            for (k, pl) in iso.polylines.iter().enumerate() {
+                let Some(&row) = owner_row.get(iso.owner[k]) else {
+                    continue;
+                };
+                if !tiny.contains(&row) {
+                    continue;
+                }
+                if pl
+                    .iter()
+                    .any(|q| (q[0] - cm[0]).hypot(q[1] - cm[1]) < rm * 0.7)
+                {
+                    held.insert(row);
+                }
+            }
+            if best.as_ref().is_none_or(|(n, _)| held.len() > *n) {
+                best = Some((held.len(), cm));
+            }
+        }
+    }
+    let mut ring_box = bbox;
+    if let Some((_, cm)) = best {
+        let (centre, radius) = (pm(cm), rm * s);
+        ring_box = [
+            bbox[0].min(centre[0] - radius),
+            bbox[1].min(centre[1] - radius),
+            bbox[2].max(centre[0] + radius),
+            bbox[3].max(centre[1] + radius),
+        ];
+    }
+
     // The balloons on the main picture.
     let room = [area[0], area[1], bx - 4.0, area[3]];
     let mut balloons_out = Vec::new();
-    let marked_key =
-        |obj: usize, set: &[usize]| owner_row.get(obj).copied().filter(|r| set.contains(r));
     let anchors = balloons::anchors(iso, &|o| marked_key(o, &on_main), &pm, bbox);
-    let slots = balloons::place(&anchors, bbox, room, RING, SPACING, &Side::ALL, BALLOON_R);
+    let slots = balloons::place(
+        &anchors,
+        ring_box,
+        room,
+        RING,
+        SPACING,
+        &Side::ALL,
+        BALLOON_R,
+    );
     for sl in &slots {
         let pos = rows[sl.key].pos;
         balloon(&mut c, sl.at, sl.anchor, &pos.to_string());
@@ -489,36 +541,6 @@ pub fn sheet(
     // small parts sit together, enlarged beside the parts list.
     let mut detail = None;
     if detail_on {
-        // Candidate centres: every small part's anchor, by instance.
-        let tiny_anchor = balloons::anchors(iso, &|o| marked_key(o, &tiny), &pm, bbox);
-        // Model radius around a centre on the picture plane: enough for a
-        // few of the small parts, at least a hand's width.
-        let biggest = tiny.iter().map(|&r| size[r]).fold(0.0, f64::max) / s;
-        let rm = (biggest * 4.0).clamp(30.0, 150.0);
-        let inv = |p: P2| [(p[0] - origin[0]) / s, (p[1] - origin[1]) / s];
-        // Pick the centre that holds the most different small parts.
-        let mut best: Option<(usize, P2)> = None;
-        for (_, a) in &tiny_anchor {
-            let cm = inv(*a);
-            let mut held = std::collections::HashSet::new();
-            for (k, pl) in iso.polylines.iter().enumerate() {
-                let Some(&row) = owner_row.get(iso.owner[k]) else {
-                    continue;
-                };
-                if !tiny.contains(&row) {
-                    continue;
-                }
-                if pl
-                    .iter()
-                    .any(|q| (q[0] - cm[0]).hypot(q[1] - cm[1]) < rm * 0.7)
-                {
-                    held.insert(row);
-                }
-            }
-            if best.as_ref().is_none_or(|(n, _)| held.len() > *n) {
-                best = Some((held.len(), cm));
-            }
-        }
         if let Some((_, cm)) = best {
             let ds = super::flat::SCALES
                 .iter()
@@ -700,7 +722,6 @@ pub fn bom_only(
         meta,
         lang,
         bom,
-        lang.t("bom"),
         lang.t("bom_title"),
         &[lang.t("balloon_note"), lang.t("order_note")],
     )

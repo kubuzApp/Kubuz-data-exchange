@@ -1,11 +1,14 @@
-//! The sheet around a drawing: ISO 5457 sizes, margins, frame, centring
-//! marks (no trimming marks), a grid reference (numbers along the top and bottom,
-//! letters down the sides), and a title block of 180 × 48 mm in the
-//! Kubuz layout: who drew and approved it and when, scale, size and
-//! projection symbol, material, thickness, weight and folded extents, the
-//! part's number and description, the customer, the owner's address and
-//! the ownership line. The captions are drawn once per format (in a Form
-//! XObject); the values each page writes itself.
+//! The sheet around a drawing: ISO 5457 sizes, margins and a single frame
+//! line (no centring marks, no grid reference: a sheet prints on its own
+//! format and nobody refers to a zone), and a title block of 180 × 48 mm
+//! in the Kubuz layout: who drew and approved it and when, the customer
+//! and the count, scale, size, projection symbol and sheet number,
+//! material, thickness, weight, extents, flat pattern and DXF file, the
+//! part's number and description, the owner's logo and address and the
+//! ownership line. What a sheet has to say beyond that goes in a remarks
+//! cell against the title block, never in a loose list. The captions are
+//! drawn once per format (in a Form XObject); the values each page writes
+//! itself.
 
 use super::logo::Logo;
 use super::text::Lang;
@@ -22,17 +25,47 @@ pub enum Paper {
 /// Title block size.
 pub const TB_W: f64 = 180.0;
 pub const TB_H: f64 = 48.0;
-/// The four caption rows at the top, the big row, the ownership line.
-const SUB: f64 = 5.0;
-const ROW_A: f64 = 4.0 * SUB;
+/// The six caption rows at the top, the big row, the ownership line.
+const SUB: f64 = 4.0;
+const ROWS: usize = 6;
+const ROW_A: f64 = ROWS as f64 * SUB;
 const ROW_C: f64 = 4.0;
 const ROW_B: f64 = TB_H - ROW_A - ROW_C;
-/// Column edges of the top row: captions left, scale, size, projection
+/// The scale, size and projection cells take the top four rows of the
+/// middle; the sheet number and the general line the two under them.
+const MID_TOP: f64 = 4.0 * SUB;
+/// Column edges of the top rows: captions left, scale, size, projection
 /// symbol, captions right.
 const COLS: [f64; 6] = [0.0, 62.0, 84.0, 104.0, 128.0, TB_W];
 const LABEL_H: f64 = 2.2;
 /// Where a value starts after its caption, in the left and right columns.
 const VALUE_X: [f64; 2] = [23.0, 19.0];
+/// Scales for the overviews (assembly, general arrangement), largest
+/// first: the ISO 5455 series with the steps between, so a picture nobody
+/// measures on fills its sheet.
+pub const OVERVIEW_SCALES: [f64; 15] = [
+    5.0,
+    2.0,
+    1.0,
+    0.5,
+    0.2,
+    0.1,
+    1.0 / 15.0,
+    0.05,
+    1.0 / 25.0,
+    1.0 / 30.0,
+    1.0 / 40.0,
+    0.02,
+    1.0 / 75.0,
+    0.01,
+    0.005,
+];
+/// White between the frame (or the title block) and what is drawn.
+pub const MARGIN: f64 = 4.0;
+/// Remarks: text height, line pitch, and the cell's widths on A3.
+const REMARK_H: f64 = 2.2;
+const REMARK_PITCH: f64 = 3.0;
+const REMARK_WIDTHS: [f64; 4] = [80.0, 110.0, 150.0, 206.0];
 
 impl Paper {
     pub const ALL: [Paper; 2] = [Paper::A4, Paper::A3];
@@ -70,27 +103,147 @@ impl Paper {
         (x1 - TB_W, y0)
     }
 
-    /// The strip for the bend table and notes: above the title block on
-    /// A4, beside it on A3. Returns its lower-left corner and width.
-    pub fn info_strip(self) -> (f64, f64, f64) {
+    /// Where the views go when `above` mm is taken above the title block
+    /// (the remarks on A4): `[x0, y0, x1, y1]`, a margin inside the frame.
+    pub fn view_area(self, above: f64) -> [f64; 4] {
+        let [x0, y0, x1, y1] = self.frame();
+        [
+            x0 + MARGIN,
+            y0 + TB_H + above + MARGIN,
+            x1 - MARGIN,
+            y1 - MARGIN,
+        ]
+    }
+
+    /// The pocket left of the title block on A3, under the view area:
+    /// `[x0, y0, x1, y1]` once the remarks took `remarks_w` of it. None on A4.
+    pub fn pocket(self, remarks_w: f64) -> Option<[f64; 4]> {
         let [x0, y0, x1, _] = self.frame();
         match self {
-            Paper::A4 => (x0, y0 + TB_H + 2.0, x1 - x0),
-            Paper::A3 => (x0, y0, x1 - x0 - TB_W - 4.0),
+            Paper::A4 => None,
+            Paper::A3 => Some([
+                x0 + MARGIN,
+                y0 + MARGIN,
+                x1 - TB_W - remarks_w - MARGIN,
+                y0 + TB_H,
+            ]),
+        }
+    }
+}
+
+/// The two rectangles a table of `w` × `h` mm in the top-right corner of
+/// `area` leaves: the full width under it, the full height left of it.
+pub fn beside_corner(area: [f64; 4], w: f64, h: f64) -> [[f64; 4]; 2] {
+    if w <= 0.0 || h <= 0.0 {
+        return [area, area];
+    }
+    [
+        [area[0], area[1], area[2], area[3] - h],
+        [area[0], area[1], area[2] - w, area[3]],
+    ]
+}
+
+/// What a sheet says beyond its title block, wrapped to the remarks cell:
+/// against the title block's left side on A3, on top of it on A4.
+#[derive(Clone, Debug, Default)]
+pub struct Remarks {
+    lines: Vec<String>,
+    w: f64,
+}
+
+impl Remarks {
+    pub fn new(paper: Paper, notes: &[String]) -> Remarks {
+        let notes: Vec<&String> = notes.iter().filter(|n| !n.trim().is_empty()).collect();
+        if notes.is_empty() {
+            return Remarks::default();
+        }
+        let wrap = |w: f64| -> Vec<String> {
+            let mut out = Vec::new();
+            for n in &notes {
+                let mut line = String::new();
+                for word in n.split_whitespace() {
+                    let t = if line.is_empty() {
+                        word.to_string()
+                    } else {
+                        format!("{line} {word}")
+                    };
+                    if font::width(&t, REMARK_H) > w - 2.0 && !line.is_empty() {
+                        out.push(std::mem::take(&mut line));
+                        line = word.to_string();
+                    } else {
+                        line = t;
+                    }
+                }
+                if !line.is_empty() {
+                    out.push(line);
+                }
+            }
+            out
+        };
+        match paper {
+            Paper::A4 => Remarks {
+                lines: wrap(TB_W),
+                w: TB_W,
+            },
+            Paper::A3 => {
+                let room = ((TB_H - LABEL_H - 2.5) / REMARK_PITCH).floor() as usize;
+                let mut r = Remarks::default();
+                for w in REMARK_WIDTHS {
+                    r = Remarks { lines: wrap(w), w };
+                    if r.lines.len() <= room {
+                        break;
+                    }
+                }
+                r.lines.truncate(room);
+                r
+            }
         }
     }
 
-    /// Where the views go once the info strip is `info_h` tall:
-    /// `[x0, y0, x1, y1]`.
-    pub fn view_area(self, info_h: f64) -> [f64; 4] {
-        let [x0, _, x1, y1] = self.frame();
-        let (_, sy, _) = self.info_strip();
-        let bottom = match self {
-            Paper::A4 => sy + info_h,
-            Paper::A3 => sy + info_h.max(TB_H),
+    pub fn is_empty(&self) -> bool {
+        self.lines.is_empty()
+    }
+
+    /// The height the cell adds on top of the title block (A4 only).
+    pub fn above(&self, paper: Paper) -> f64 {
+        match paper {
+            Paper::A4 if !self.is_empty() => LABEL_H + 2.5 + REMARK_PITCH * self.lines.len() as f64,
+            _ => 0.0,
+        }
+    }
+
+    /// The width the cell takes left of the title block (A3 only).
+    pub fn beside(&self, paper: Paper) -> f64 {
+        match paper {
+            Paper::A3 if !self.is_empty() => self.w,
+            _ => 0.0,
+        }
+    }
+
+    pub fn draw(&self, c: &mut Content, paper: Paper, lang: Lang) {
+        if self.is_empty() {
+            return;
+        }
+        let (bx, by) = paper.title_block();
+        let (x, y, h) = match paper {
+            Paper::A4 => (bx, by + TB_H, self.above(paper)),
+            Paper::A3 => (bx - self.w, by, TB_H),
         };
-        // The top centring mark reaches 5 mm into the frame.
-        [x0 + 2.0, bottom + 3.0, x1 - 2.0, y1 - 6.0]
+        c.width(0.5);
+        c.rect_stroke(x, y, self.w, h);
+        c.width(0.25);
+        c.text(
+            [x + 1.0, y + h - LABEL_H - 1.0],
+            LABEL_H,
+            0.0,
+            &format!("{}:", lang.t("remarks")),
+        );
+        let mut ty = y + h - LABEL_H - 1.0 - REMARK_PITCH;
+        for l in &self.lines {
+            let (t, th) = shrink_to(l, REMARK_H, self.w - 2.0);
+            c.text([x + 1.0, ty], th, 0.0, &t);
+            ty -= REMARK_PITCH;
+        }
     }
 }
 
@@ -114,71 +267,89 @@ struct Cell {
 
 fn cells() -> Vec<Cell> {
     let mut v = Vec::new();
-    let left = ["designer", "design_date", "approved", "approved_date"];
-    let right = ["material", "thickness", "weight", "extents"];
+    let left = [
+        "designer",
+        "design_date",
+        "approved",
+        "approved_date",
+        "customer",
+        "quantity",
+    ];
+    let right = [
+        "material",
+        "thickness",
+        "weight",
+        "extents",
+        "tb_blank",
+        "tb_file",
+    ];
     for (i, k) in left.iter().enumerate() {
+        for (key, col, vx) in [(*k, 0, VALUE_X[0]), (right[i], 4, VALUE_X[1])] {
+            v.push(Cell {
+                key,
+                x: COLS[col],
+                y: TB_H - SUB * (i as f64 + 1.0),
+                w: COLS[col + 1] - COLS[col],
+                h: SUB,
+                caption: true,
+                vx,
+                vy: 0.9,
+                vh: 2.5,
+                centre: false,
+            });
+        }
+    }
+    for (key, col) in [("scale", 1), ("size", 2)] {
         v.push(Cell {
-            key: k,
-            x: COLS[0],
-            y: TB_H - SUB * (i as f64 + 1.0),
-            w: COLS[1] - COLS[0],
-            h: SUB,
+            key,
+            x: COLS[col],
+            y: TB_H - MID_TOP,
+            w: COLS[col + 1] - COLS[col],
+            h: MID_TOP,
             caption: true,
-            vx: VALUE_X[0],
-            vy: 1.4,
-            vh: 2.5,
-            centre: false,
-        });
-        v.push(Cell {
-            key: right[i],
-            x: COLS[4],
-            y: TB_H - SUB * (i as f64 + 1.0),
-            w: COLS[5] - COLS[4],
-            h: SUB,
-            caption: true,
-            vx: VALUE_X[1],
-            vy: 1.4,
-            vh: 2.5,
-            centre: false,
+            vx: (COLS[col + 1] - COLS[col]) / 2.0,
+            vy: 4.5,
+            vh: 4.0,
+            centre: true,
         });
     }
     v.push(Cell {
-        key: "scale",
-        x: COLS[1],
-        y: TB_H - ROW_A,
-        w: COLS[2] - COLS[1],
-        h: ROW_A,
-        caption: true,
-        vx: (COLS[2] - COLS[1]) / 2.0,
-        vy: 6.0,
-        vh: 4.0,
-        centre: true,
-    });
-    v.push(Cell {
-        key: "size",
-        x: COLS[2],
-        y: TB_H - ROW_A,
-        w: COLS[3] - COLS[2],
-        h: ROW_A,
-        caption: true,
-        vx: (COLS[3] - COLS[2]) / 2.0,
-        vy: 6.0,
-        vh: 4.0,
-        centre: true,
-    });
-    v.push(Cell {
         key: "projection",
         x: COLS[3],
-        y: TB_H - ROW_A,
+        y: TB_H - MID_TOP,
         w: COLS[4] - COLS[3],
-        h: ROW_A,
+        h: MID_TOP,
         caption: false,
         vx: 0.0,
         vy: 0.0,
         vh: 0.0,
         centre: false,
     });
-    // The big row: id, description and customer left; the owner right.
+    v.push(Cell {
+        key: "sheet",
+        x: COLS[1],
+        y: TB_H - ROW_A,
+        w: COLS[2] - COLS[1],
+        h: ROW_A - MID_TOP,
+        caption: true,
+        vx: (COLS[2] - COLS[1]) / 2.0,
+        vy: 1.0,
+        vh: 3.0,
+        centre: true,
+    });
+    v.push(Cell {
+        key: "general",
+        x: COLS[2],
+        y: TB_H - ROW_A,
+        w: COLS[4] - COLS[2],
+        h: ROW_A - MID_TOP,
+        caption: false,
+        vx: (COLS[4] - COLS[2]) / 2.0,
+        vy: 2.9,
+        vh: 2.2,
+        centre: true,
+    });
+    // The big row: id and description left; the owner right.
     v.push(Cell {
         key: "id",
         x: COLS[0],
@@ -187,7 +358,7 @@ fn cells() -> Vec<Cell> {
         h: ROW_B,
         caption: false,
         vx: COLS[4] / 2.0,
-        vy: ROW_B - 7.0,
+        vy: ROW_B - 9.5,
         vh: 5.0,
         centre: true,
     });
@@ -243,6 +414,12 @@ pub struct TitleValues {
     pub thickness: String,
     pub weight: String,
     pub extents: String,
+    /// Flat pattern L × W.
+    pub blank: String,
+    /// The DXF file of the flat pattern.
+    pub file: String,
+    /// The second line of the general cell, under "dimensions in mm".
+    pub general: String,
 }
 
 /// Where a captioned cell's value starts: after its caption in `lang`,
@@ -285,26 +462,23 @@ pub fn title_values(c: &mut Content, paper: Paper, lang: Lang, v: &TitleValues) 
     put(c, "thickness", &v.thickness);
     put(c, "weight", &v.weight);
     put(c, "extents", &v.extents);
+    put(c, "tb_blank", &v.blank);
+    put(c, "tb_file", &v.file);
+    put(c, "customer", &v.customer);
+    if v.quantity > 0 {
+        put(c, "quantity", &v.quantity.to_string());
+    }
+    put(c, "sheet", &format!("{}/{}", v.sheet, v.sheets));
     put(c, "id", &v.id);
-    // Description under the id, customer and count at the bottom.
+    if !v.general.is_empty() {
+        let g = cell("general");
+        let (t, h) = shrink_to(&v.general, g.vh, g.w - 2.0);
+        c.text_centred(bx + g.x + g.vx, by + g.y + 1.0, h, &t);
+    }
+    // Description under the id.
     let id = cell("id");
     let (t, h) = shrink_to(&v.description, 3.0, id.w - 2.0);
     c.text_centred(bx + id.x + id.w / 2.0, by + id.y + id.vy - 5.5, h, &t);
-    let (t, h) = shrink_to(&v.customer, 3.0, id.w * 0.6);
-    c.text([bx + id.x + 1.5, by + id.y + 1.6], h, 0.0, &t);
-    let count = if v.quantity > 0 {
-        format!(
-            "{} {} · {} {}/{}",
-            lang.t("quantity"),
-            v.quantity,
-            lang.t("sheet"),
-            v.sheet,
-            v.sheets
-        )
-    } else {
-        format!("{} {}/{}", lang.t("sheet"), v.sheet, v.sheets)
-    };
-    c.text_right(bx + id.x + id.w - 1.5, by + id.y + 1.6, 2.2, &count);
 }
 
 /// The id cell of the title block on the page, `[x0, y0, x1, y1]`: where
@@ -315,8 +489,8 @@ pub fn id_rect(paper: Paper) -> [f64; 4] {
     [bx + id.x, by + id.y, bx + id.x + id.w, by + id.y + id.h]
 }
 
-/// The Form XObject of one format: frame, marks, grid reference, title
-/// block grid and captions, owner block, logo and projection symbol.
+/// The Form XObject of one format: frame, title block grid and captions,
+/// owner block, logo and projection symbol.
 pub fn frame_form(
     paper: Paper,
     lang: Lang,
@@ -325,71 +499,14 @@ pub fn frame_form(
     address: &[String],
 ) -> Result<Content, String> {
     let mut c = Content::new();
-    let (w, h) = paper.size();
     let [x0, y0, x1, y1] = paper.frame();
     c.caps_butt_joins_round();
     c.fill_gray(0.0);
 
-    // No trimming marks: sheets print on their own format, nothing to trim.
-    // Centring marks, 0,7 mm, from the sheet edge to 5 mm inside the frame.
+    // One frame line: no trimming or centring marks and no grid
+    // reference; sheets print on their own format.
     c.width(0.7);
-    // The bottom mark stops at the frame where the title block is.
-    let bottom_in = if paper.title_block().0 <= w / 2.0 {
-        0.0
-    } else {
-        5.0
-    };
-    c.line([w / 2.0, 0.0], [w / 2.0, y0 + bottom_in]);
-    c.line([w / 2.0, h], [w / 2.0, y1 - 5.0]);
-    c.line([0.0, h / 2.0], [x0 + 5.0, h / 2.0]);
-    c.line([w, h / 2.0], [x1 - 5.0, h / 2.0]);
-    // The frame.
     c.rect_stroke(x0, y0, x1 - x0, y1 - y0);
-
-    // Grid reference (ISO 5457): 50 mm fields counted from the centring
-    // marks, numbers along the top and bottom, letters down the sides.
-    c.width(0.35);
-    let gx0 = x0 - 5.0;
-    let gx1 = x1 + 5.0;
-    let gy0 = y0 - 5.0;
-    let gy1 = y1 + 5.0;
-    c.rect_stroke(gx0, gy0, gx1 - gx0, gy1 - gy0);
-    let fields = |lo: f64, hi: f64, mid: f64| -> Vec<f64> {
-        let mut v = vec![lo];
-        let n = ((mid - lo) / 50.0).ceil() as i64;
-        let mut x = mid - 50.0 * n as f64;
-        while x < hi - 1.0 {
-            if x > lo + 1.0 {
-                v.push(x);
-            }
-            x += 50.0;
-        }
-        v.push(hi);
-        v
-    };
-    let xs = fields(gx0, gx1, w / 2.0);
-    for xv in &xs[1..xs.len() - 1] {
-        c.line([*xv, gy0], [*xv, y0]);
-        c.line([*xv, y1], [*xv, gy1]);
-    }
-    for (i, pair) in xs.windows(2).enumerate() {
-        let mid = (pair[0] + pair[1]) / 2.0;
-        let n = (i + 1).to_string();
-        c.text_centred(mid, gy1 + 0.8, 3.5, &n);
-        c.text_centred(mid, gy0 - 4.3, 3.5, &n);
-    }
-    let ys = fields(gy0, gy1, h / 2.0);
-    for yv in &ys[1..ys.len() - 1] {
-        c.line([gx0, *yv], [x0, *yv]);
-        c.line([x1, *yv], [gx1, *yv]);
-    }
-    let letters = ['A', 'B', 'C', 'D', 'E', 'F', 'G', 'H', 'J', 'K'];
-    for (i, pair) in ys.iter().rev().collect::<Vec<_>>().windows(2).enumerate() {
-        let mid = (pair[0] + pair[1]) / 2.0;
-        let s = letters[i.min(letters.len() - 1)].to_string();
-        c.text_centred(gx0 - 2.5, mid - 1.75, 3.5, &s);
-        c.text_centred(gx1 + 2.5, mid - 1.75, 3.5, &s);
-    }
 
     // Title block grid and captions.
     let (bx, by) = paper.title_block();
@@ -407,6 +524,9 @@ pub fn frame_form(
             );
         }
     }
+    // The general cell's fixed line.
+    let g = cell("general");
+    c.text_centred(bx + g.x + g.vx, by + g.y + g.vy + 1.4, g.vh, lang.t("mm"));
     // Owner block: logo above the name when there is one, address under.
     let o = cell("owner");
     let (ox, oy) = (bx + o.x, by + o.y);

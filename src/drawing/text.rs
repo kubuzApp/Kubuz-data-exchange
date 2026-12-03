@@ -53,6 +53,9 @@ const LABELS: &[(&str, [&str; 3])] = &[
     ("design_date", ["Tekendatum", "Design date", "Date du dessin"]),
     ("approved_date", ["Datum goedkeuring", "Approved date", "Date d'approbation"]),
     ("size", ["Formaat", "Size", "Format"]),
+    ("remarks", ["Opmerkingen", "Remarks", "Remarques"]),
+    ("tb_blank", ["Afwikkeling", "Flat pattern", "Développé"]),
+    ("tb_file", ["DXF", "DXF", "DXF"]),
     ("weight", ["Gewicht", "Weight", "Poids"]),
     ("extents", ["Afmetingen", "Extents", "Encombrement"]),
     (
@@ -130,7 +133,6 @@ const LABELS: &[(&str, [&str; 3])] = &[
             "Cotes cumulées depuis le coin inférieur gauche.",
         ],
     ),
-    ("no_bends", ["Geen plooien", "No bends", "Pas de plis"]),
     (
         "minor_note",
         [
@@ -174,7 +176,6 @@ const LABELS: &[(&str, [&str; 3])] = &[
         ],
     ),
     ("size", ["Afmeting", "Size", "Encombrement"]),
-    ("isometric", ["ISOMETRIE", "ISOMETRIC", "ISOMÉTRIE"]),
     ("view", ["AANZICHT", "VIEW", "VUE"]),
     (
         "outside_note",
@@ -205,7 +206,6 @@ const LABELS: &[(&str, [&str; 3])] = &[
         ],
     ),
     ("dossier", ["Tekeningendossier", "Drawing dossier", "Dossier de dessins"]),
-    ("dossier_caps", ["TEKENINGENDOSSIER", "DRAWING DOSSIER", "DOSSIER DE DESSINS"]),
     ("cover", ["VOORBLAD", "COVER SHEET", "PAGE DE GARDE"]),
     ("cover_title", ["Voorblad", "Cover sheet", "Page de garde"]),
     ("assembly", ["SAMENSTELLING", "ASSEMBLY", "ENSEMBLE"]),
@@ -225,9 +225,6 @@ const LABELS: &[(&str, [&str; 3])] = &[
     ("bom", ["STUKLIJST", "PARTS LIST", "NOMENCLATURE"]),
     ("arrangement", ["SAMENSTELLINGSTEKENING", "GENERAL ARRANGEMENT", "PLAN D'ENSEMBLE"]),
     ("arrangement_title", ["Samenstellingstekening", "General arrangement drawing", "Plan d'ensemble"]),
-    ("view_front", ["Vooraanzicht", "Front view", "Vue de face"]),
-    ("view_top", ["Bovenaanzicht", "Top view", "Vue de dessus"]),
-    ("view_left", ["Zijaanzicht van links", "Left side view", "Vue de gauche"]),
     (
         "arrangement_note",
         [
@@ -237,9 +234,7 @@ const LABELS: &[(&str, [&str; 3])] = &[
         ],
     ),
     ("bom_title", ["Stuklijst", "Parts list", "Nomenclature"]),
-    ("laser_list", ["LASERLIJST", "LASER LIST", "LISTE LASER"]),
     ("laser_title", ["Laserlijst", "Laser list", "Liste laser"]),
-    ("bend_list", ["PLOOILIJST", "BEND LIST", "LISTE DE PLIAGE"]),
     ("bend_title", ["Plooilijst", "Bend list", "Liste de pliage"]),
     ("continued", ["vervolg", "continued", "suite"]),
     ("contents", ["Inhoud", "Contents", "Contenu"]),

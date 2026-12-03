@@ -165,13 +165,19 @@ if (flat.ok) {
 Every distinct blank gets a sheet (parts that share a blank share a sheet;
 `quantity` says how many to make), on A4 portrait or A3 landscape, at the
 largest ISO 5455 scale that fits; the title block is the same size on both.
-The sheet follows ISO 5457 (frame, centring marks, the grid
-reference `1 2 3 4 …` and `A B C …` around the frame), the title block the
-Kubuz template on ISO 7200 (designer, design date, approved, approved date,
-scale, size, projection symbol, material, thickness, weight, the flat
-pattern's size, the part's number and description, the customer, the
-owner's name and address, the ownership line; the folded L × W × H is in
-the notes). The weight comes from the blank's area, the thickness and the
+The sheet has a plain frame (no centring marks and no grid reference: a
+part sheet has no zones to point at) and nothing is written twice: no
+heading that repeats the title block, no view names, no table of facts
+beside the drawing. The title block follows the Kubuz template on ISO 7200
+and carries everything about the part (designer, design date, approved,
+approved date, customer, quantity, scale, size, projection symbol, sheet
+n/m, the general tolerances line, material, thickness, weight, the folded
+L × W × H, the flat pattern's size, the DXF file's name, the part's number
+and description, the owner's name and address, the ownership line). What
+is left to say goes in a **remarks** cell against the title block (on top
+of it on A4, left of it on A3). Tables (bend table, parts list) stand in
+the top-right corner against the frame, and the drawing gets the rest of
+the sheet with a 4 mm margin. The weight comes from the blank's area, the thickness and the
 material's density: `densities` in the meta, else a built-in table by the
 usual names (S235, DC01, DX51D, 304, 1.4301, AlMg3, CuZn, …), the lines ISO 128-2 (0,5 outline, 0,25 the
 rest), the lettering ISO 3098 (osifont, embedded as a subset) and the
@@ -185,7 +191,9 @@ and the exporter puts on it what the drafter does:
   bend line to edge, which are the back-gauge settings of the press brake,
   then the outline's corners (the sharp corner a fillet replaced), then the
   overall size underneath; the holes get their own chain from the opposite
-  edge, above or right. An oblique bend gets one short dimension across its
+  edge, above or right, unless every hole of that chain lies in the lower
+  (or left) half of the blank: then the chain stands on that side, nearest
+  the blank, so no extension line crosses the whole part. An oblique bend gets one short dimension across its
   flange, from the bend line to the parallel edge. Every value stands over
   its gap when it fits; values that do not fit are squeezed in along the
   line in their order, pushing their neighbours aside and the first and
@@ -220,8 +228,8 @@ and the exporter puts on it what the drafter does:
   not on it, `22,5°`; a **slot** is located by its centre and called out by
   its width and the distance between its end centres, `12 × 28 h.o.h.`
   (`c/c`, `entraxe`), equal slots counted, `2× 12 × 28 h.o.h.`;
-- **numbered bend lines** with a table at the bottom of the sheet, aligned
-  with the notes: angle (deviation from flat), direction (`OP` towards the
+- **numbered bend lines** with a table in the top-right corner of the
+  sheet: angle (deviation from flat), direction (`OP` towards the
   viewer, `NEER` away: the view is the outer skin), inside radius and bend
   allowance; the V-opening is the press-brake operator's choice and is not
   written; a long table runs on in columns;
@@ -245,12 +253,19 @@ show a bend axis, a hole or a dimension the front view cannot, and an
 isometric view at a smaller scale sits in a free corner. Hidden lines are
 dashed, bend radii are drawn as the two tangent lines plus the arc, and the
 views are dimensioned together: every value once, in the view that shows it
-best, with running dimensions from each view's lower-left corner. Round
+best: the overall sizes as ordinary dimension lines, and the positions in
+between (holes, bends) as coordinates from the view's lower-left corner,
+each a short projection line with its value, the origin marked once by a
+small circle (ISO 129-1). All orthographic views of a sheet share one
+scale; only the isometric may be smaller, and it then says so. Round
 holes get `⌀` callouts in the view that looks at them, a bend angle other
 than 90° is drawn between the flanges, every bend carries its number in a
 circle on a view where it is seen (the tags chain when several sit on one
 line), and the same bend table lists angle, direction and inside radius.
-A rolled tube shows both diameters. A flange with a hole that no principal
+A rolled tube shows both diameters. A hollow section (a tube: no bends from
+the kernel, one closed outer skin) is not a bent part: no bend table and no
+bend tags, the wall thickness is dimensioned on the section (`t = 1,5`),
+and its corner radii are counted in one callout (`4× R3`). A flange with a hole that no principal
 view looks straight at gets an **auxiliary view** (ISO 128-30) of its own:
 the flange true to shape, titled `AANZICHT A` (with its scale when it is
 smaller), and an arrow with the letter on the front view saying where it
@@ -285,13 +300,16 @@ on the sheet's scale (caps, bolts, nuts) get a detail view (ISO 128-30):
 a lettered circle on the picture, enlarged beside it at an ISO 5455 scale,
 with their balloons around it. A dossier of two or more parts then gets the
 **general arrangement** on A3 (ISO 128-30, first angle: front view, top
-view under it, left side view right of it) with the overall length, width
+view under it, left side view right of it, spread over the sheet, without
+view names, at the largest scale that fits, 1:15, 1:25, 1:30, 1:40 and
+1:75 included) with the overall length, width
 and height and, for every position whose parts stand at one pitch along an
 axis (the bars of a balustrade), the run `37× 107,84 (=3990)` from the
 first centre to the last, chained to the edges (ISO 129-1). A cabinet or
 a rack (uprights dividing the front into bays, each bay holding levels)
 gets the upright centres chained above the front view and each bay's
-levels chained from the floor inside the bay, in place of the height
+levels chained from the floor (the first bay's left of the view, the last
+bay's right of it, the bays in between inside), in place of the height
 runs. Which parts are uprights and which are levels comes from the view
 when the template says so (`arrangement` on the parts, see
 [The view](#the-view)); a view without it gets a guess from the parts'
@@ -564,8 +582,8 @@ guessed ones), and every level from the floor or a lower level to a placed
 part's top face. A folded sheet
 is judged against the view it was drawn from (`--views`): every ordinate
 is, in its view's frame, a vertex, a hole centre, a circle's extreme, a
-cylinder's silhouette or the corner of two edge-on faces; every chain runs
-from 0 to the far side; every hole a view looks at is located and called
+cylinder's silhouette or the corner of two edge-on faces; every axis
+reaches the far side; every hole a view looks at is located and called
 out; every bend is tabled, tagged, and drawn with its angle when it is not
 90° and a view looks along it; and the views sit in first-angle
 arrangement. CI runs it over every fixture, flat and folded.
