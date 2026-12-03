@@ -83,7 +83,6 @@ const ROW_H: f64 = 5.0;
 const HEAD_H: f64 = 6.0;
 const TEXT_H: f64 = 2.5;
 const PAD: f64 = 0.8;
-const NOTE_PITCH: f64 = 3.6;
 
 pub struct Col {
     pub title: String,
@@ -247,52 +246,26 @@ impl Table {
     }
 }
 
-/// A list page's caption, subtitle and notes; returns the content and
-/// the table area `[x0, y0, x1, y1]` left between them.
-pub fn begin(
-    paper: Paper,
-    _lang: Lang,
-    caption: &str,
-    sub: &str,
-    notes: &[&str],
-) -> (Content, [f64; 4]) {
+/// A list page: its notes go in the remarks cell against the title
+/// block. Returns the content and the area `[x0, y0, x1, y1]` for views,
+/// a margin inside the frame.
+pub fn begin(paper: Paper, lang: Lang, notes: &[&str]) -> (Content, [f64; 4]) {
     let mut c = Content::new();
     c.caps_butt_joins_round();
     c.fill_gray(0.0);
-    let [x0, _, x1, y1] = paper.frame();
-    let top = y1 - 6.0 - 7.5;
-    c.text([x0 + 3.0, top], 5.0, 0.0, caption);
-    if !sub.is_empty() {
-        let (t, h) = sheet::shrink_to(sub, TEXT_H, x1 - x0 - 6.0);
-        c.text([x0 + 3.0, top - 5.0], h, 0.0, &t);
-    }
-    let (sx, sy, sw) = paper.info_strip();
-    let bottom = match paper {
-        Paper::A4 => {
-            let mut y = sy + 1.0;
-            for n in notes {
-                let (t, h) = sheet::shrink_to(n, TEXT_H, sw - 2.0);
-                c.text([sx + 1.0, y], h, 0.0, &t);
-                y += NOTE_PITCH;
-            }
-            y + 1.5
-        }
-        Paper::A3 => {
-            let mut y = sy + 1.0;
-            for n in notes {
-                let (t, h) = sheet::shrink_to(n, TEXT_H, sw - 2.0);
-                c.text([sx + 1.0, y], h, 0.0, &t);
-                y += NOTE_PITCH;
-            }
-            sy + sheet::TB_H + 4.0
-        }
-    };
-    let table_top = if sub.is_empty() {
-        top - 5.0
-    } else {
-        top - 10.0
-    };
-    (c, [x0 + 2.0, bottom, x1 - 2.0, table_top])
+    let notes: Vec<String> = notes.iter().map(|n| n.to_string()).collect();
+    let remarks = sheet::Remarks::new(paper, &notes);
+    remarks.draw(&mut c, paper, lang);
+    (c, paper.view_area(remarks.above(paper)))
+}
+
+/// Where a table goes on a list page: against the frame, from its top
+/// right corner down to the title block (and the remarks on it).
+pub fn table_box(paper: Paper, notes: &[&str]) -> [f64; 4] {
+    let notes: Vec<String> = notes.iter().map(|n| n.to_string()).collect();
+    let remarks = sheet::Remarks::new(paper, &notes);
+    let [x0, y0, x1, y1] = paper.frame();
+    [x0, y0 + sheet::TB_H + remarks.above(paper), x1, y1]
 }
 
 /// Write the title block values and fill reserved page `page`.
@@ -680,7 +653,7 @@ pub struct CoverInfo<'a> {
 /// Draw the cover into reserved page `page`.
 pub fn cover(doc: &mut Doc, page: usize, pages: usize, meta: &Meta, lang: Lang, info: &CoverInfo) {
     let paper = Paper::A4;
-    let (mut c, [x0, y0, x1, y1]) = begin(paper, lang, lang.t("dossier_caps"), "", &[]);
+    let (mut c, [x0, y0, x1, y1]) = begin(paper, lang, &[]);
     let title = dossier_title(meta, lang);
     let (t, h) = sheet::shrink_to(&title, 7.0, x1 - x0 - 2.0);
     let mut y = y1 - 6.0;
@@ -834,8 +807,7 @@ pub fn cover(doc: &mut Doc, page: usize, pages: usize, meta: &Meta, lang: Lang, 
 }
 
 /// Draw a table over as many reserved pages as it needs, starting at
-/// `first_page`; `caption` is the sheet's title, `title` the title block's
-/// description. Returns the number of pages used.
+/// `first_page`; `title` is the title block's description. Returns the number of pages used.
 #[allow(clippy::too_many_arguments)]
 pub fn table_pages(
     doc: &mut Doc,
@@ -844,24 +816,18 @@ pub fn table_pages(
     meta: &Meta,
     lang: Lang,
     table: &Table,
-    caption: &str,
     title: &str,
     notes: &[&str],
 ) -> usize {
     let paper = Paper::A4;
-    let (_, area) = begin(paper, lang, caption, "", notes);
+    let area = table_box(paper, notes);
     let cap = Table::capacity(area[3] - area[1]);
     let ranges = table.split(cap, cap);
     for (k, r) in ranges.iter().enumerate() {
-        let cap_text = if k == 0 {
-            caption.to_string()
-        } else {
-            format!("{caption} ({})", lang.t("continued"))
-        };
-        let (mut c, area) = begin(paper, lang, &cap_text, "", notes);
+        let (mut c, _) = begin(paper, lang, notes);
         let page = first_page + k;
-        let x = area[0] + (area[2] - area[0] - table.width()) / 2.0;
-        table.draw(&mut c, doc, page, x.max(area[0]), area[3], r.clone());
+        let x = (area[2] - table.width()).max(area[0]);
+        table.draw(&mut c, doc, page, x, area[3], r.clone());
         let label = if k == 0 {
             title.to_string()
         } else {
@@ -873,8 +839,8 @@ pub fn table_pages(
 }
 
 /// How many A4 pages `table` takes.
-pub fn table_page_count(table: &Table, lang: Lang, notes: &[&str]) -> usize {
-    let (_, area) = begin(Paper::A4, lang, "", "", notes);
+pub fn table_page_count(table: &Table, notes: &[&str]) -> usize {
+    let area = table_box(Paper::A4, notes);
     let cap = Table::capacity(area[3] - area[1]);
     table.split(cap, cap).len()
 }

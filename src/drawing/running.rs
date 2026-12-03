@@ -1,11 +1,11 @@
-//! Running dimensions for the folded views (the first composer). A view gets running dimensions (ISO
-//! 129-1 §8.4) from its lower-left corner along both axes: one dimension
-//! line per axis with an origin circle, a projection line and an arrowhead
-//! for every distinct coordinate, and the value written along the
-//! projection line just outside the dimension line. Values that would
-//! touch are staggered to a further level. Holes and radii get one callout
-//! per size (`4× ⌀9`, `2× R5`) with a leader to one member; bend lines a
-//! numbered tag beside their end.
+//! Dimensions for the folded views (the first composer). Along both axes
+//! a view gets its overall size as an ordinary dimension line, and every
+//! coordinate between the ends as a coordinate dimension (ISO 129-1): a
+//! short projection line with the value written along it, measured from
+//! the view's lower-left corner, which carries the origin circle once.
+//! Values that would touch are staggered to a further level. Holes and
+//! radii get one callout per size (`4× ⌀9`, `2× R5`) with a leader to one
+//! member; bend lines a numbered tag beside their end.
 //!
 //! Everything here is in paper millimetres relative to the model origin's
 //! place on the sheet; the scale `s` maps model to paper.
@@ -19,8 +19,8 @@ use crate::pdf::{font, Content};
 pub const H: f64 = 2.5;
 /// Distance of the dimension line from the blank.
 pub const D: f64 = 10.0;
-/// Labels nearer than this along the dimension line share no level.
-const MIN_SEP: f64 = 3.6;
+/// A coordinate's projection line ends this far outside the view.
+const TICK: f64 = 4.0;
 /// Label box across the projection line.
 const ARROW: f64 = 2.5;
 const ARROW_HALF: f64 = 0.67;
@@ -42,6 +42,11 @@ pub struct Label {
     /// Where the projection line starts (model).
     pub from: P2,
     pub sources: Vec<String>,
+    /// The far end of the view: drawn as an ordinary dimension line.
+    pub overall: bool,
+    /// The value stands on the other side of its projection line, clear
+    /// of the overall dimension's extension line right beside it.
+    pub flip: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -80,6 +85,13 @@ pub struct Layout {
     pub y_levels: usize,
     pub x_lmax: f64,
     pub y_lmax: f64,
+    /// Paper distance of the overall dimension lines below and left of
+    /// the view.
+    pub x_line: f64,
+    pub y_line: f64,
+    /// Where the coordinates' projection lines end, below and left.
+    pub x_tick: f64,
+    pub y_tick: f64,
     pub callouts: Vec<Callout>,
     pub tags: Vec<Tag>,
     /// Paper mm beyond the scaled blank: left, bottom, right, top.
@@ -136,9 +148,28 @@ pub(crate) fn sample_line(a: P2, b: P2, out: &mut Vec<P2>) {
 }
 
 pub fn layout(f: &Features, s: f64, lang: text::Lang) -> Layout {
+    layout_clear(f, s, lang, [0.0, 0.0])
+}
+
+/// The layout with the coordinates starting `clear` mm further out below
+/// and left of the view, past what else is drawn there (angle arcs).
+pub fn layout_clear(f: &Features, s: f64, lang: text::Lang, clear: [f64; 2]) -> Layout {
     let _ = lang;
-    let (xs, x_levels, x_lmax) = labels(&f.xs, s, true);
-    let (ys, y_levels, y_lmax) = labels(&f.ys, s, false);
+    let (xs, x_levels, x_lmax) = labels(&f.xs, s, true, f.max[0]);
+    let (ys, y_levels, y_lmax) = labels(&f.ys, s, false, f.max[1]);
+    let (x_tick, y_tick) = (TICK + clear[1], TICK + clear[0]);
+    // The overall dimension lines: at the usual distance, or past the
+    // coordinates written between the view and them.
+    let x_line = if x_levels == 0 {
+        D.max(clear[1] + H + 3.5)
+    } else {
+        x_tick + 1.0 + x_levels as f64 * (x_lmax + 2.0) + H + 2.5
+    };
+    let y_line = if y_levels == 0 {
+        D.max(clear[0] + 3.0)
+    } else {
+        y_tick + 1.0 + y_levels as f64 * (y_lmax + 2.0) + 3.0
+    };
     let w = f.max[0] * s;
     let h = f.max[1] * s;
 
@@ -152,12 +183,29 @@ pub fn layout(f: &Features, s: f64, lang: text::Lang) -> Layout {
         sample(&Seg::Line { a: b.a, b: b.b }, s, &mut obstacles);
     }
     for l in &xs {
-        sample_line([l.p, l.from[1] * s], [l.p, -D], &mut obstacles);
+        sample_line(
+            [l.p, l.from[1] * s],
+            [l.p, -line_reach(l, x_lmax, x_line, x_tick, true)],
+            &mut obstacles,
+        );
     }
     for l in &ys {
-        sample_line([l.from[0] * s, l.p], [-D, l.p], &mut obstacles);
+        sample_line(
+            [l.from[0] * s, l.p],
+            [-line_reach(l, y_lmax, y_line, y_tick, false), l.p],
+            &mut obstacles,
+        );
     }
-    let mut boxes: Vec<[f64; 4]> = Vec::new();
+    overall_lines(&xs, &ys, [x_line, y_line], &mut obstacles);
+    // The dimension values are placed first; callouts and tags keep
+    // clear of them.
+    let mut boxes: Vec<[f64; 4]> = label_boxes_of(
+        &xs,
+        &ys,
+        [x_lmax, y_lmax],
+        [x_line, y_line],
+        [x_tick, y_tick],
+    );
 
     // Callouts: one per size, next to its feature when a corner of the
     // sheet around it is free, else in a column down the right side.
@@ -324,8 +372,8 @@ pub fn layout(f: &Features, s: f64, lang: text::Lang) -> Layout {
         }
     }
 
-    let mut left = D + 3.0 + y_levels as f64 * (y_lmax + 2.0) + 2.0;
-    let bottom = D + 3.0 + x_levels as f64 * (x_lmax + 2.0) + 2.0;
+    let mut left = y_line + H + 3.0;
+    let bottom = x_line + OVERSHOOT + 1.5;
     let mut right_m: f64 = 3.0;
     if !right.is_empty() {
         right_m = right_m.max(OVERSHOOT + 1.5 + 2.0 * TAG_R + 1.0);
@@ -345,6 +393,9 @@ pub fn layout(f: &Features, s: f64, lang: text::Lang) -> Layout {
     for b in &boxes {
         bottom_m = bottom_m.max(1.0 - b[1]);
     }
+    for b in &boxes {
+        left = left.max(1.0 - b[0]);
+    }
     for t in &tags {
         bottom_m = bottom_m.max(TAG_R + 1.0 - t.at[1]);
         left = left.max(TAG_R + 1.0 - t.at[0]);
@@ -357,6 +408,10 @@ pub fn layout(f: &Features, s: f64, lang: text::Lang) -> Layout {
         y_levels,
         x_lmax,
         y_lmax,
+        x_line,
+        y_line,
+        x_tick,
+        y_tick,
         callouts,
         tags,
         margin: [left, bottom_m, right_m, top_m],
@@ -373,25 +428,55 @@ fn push_group(groups: &mut Vec<Group>, kind: &'static str, v: f64, m: (P2, P2)) 
     groups.push((kind, v, vec![m]));
 }
 
-/// Labels along one axis with their levels: each takes the lowest level
-/// no closer label already uses. Returns the labels, the level count and
-/// the longest text.
-fn labels(ords: &[super::features::Ordinate], s: f64, x_axis: bool) -> (Vec<Label>, usize, f64) {
+/// Labels along one axis with their levels: each coordinate between the
+/// ends takes the lowest level no closer one already uses; the far end is
+/// the overall dimension and the origin gets no value. Returns the labels,
+/// the level count of the coordinates and their longest text.
+fn labels(
+    ords: &[super::features::Ordinate],
+    s: f64,
+    x_axis: bool,
+    max: f64,
+) -> (Vec<Label>, usize, f64) {
     let mut out: Vec<Label> = Vec::new();
     let mut lmax: f64 = 0.0;
     for o in ords {
+        if o.value.abs() < 1e-6 {
+            continue;
+        }
+        let overall = (o.value - max).abs() < 1e-6;
         let p = o.value * s;
         let text = text::mm(o.value);
-        lmax = lmax.max(font::width(&text, H));
-        let mut level = 0;
-        loop {
-            let clash = out
-                .iter()
-                .any(|l| l.level == level && (p - l.p).abs() < MIN_SEP);
-            if !clash {
-                break;
+        // The value stands beside its projection line: above (left for
+        // an x value), or on the other side when the overall dimension's
+        // extension line would run through it there.
+        let flip = !overall
+            && if x_axis {
+                p < H + 1.0
+            } else {
+                (max * s - p) > -0.5 && (max * s - p) < H + 1.0
+            };
+        let span = |p: f64, flip: bool| {
+            if flip != x_axis {
+                (p - 0.5 - H, p - 0.5)
+            } else {
+                (p + 0.5, p + 0.5 + H)
             }
-            level += 1;
+        };
+        let mut level = 0;
+        if !overall {
+            lmax = lmax.max(font::width(&text, H));
+            let (lo, hi) = span(p, flip);
+            loop {
+                let clash = out.iter().any(|l| {
+                    let (a, b) = span(l.p, l.flip);
+                    !l.overall && l.level == level && lo < b + 0.6 && a < hi + 0.6
+                });
+                if !clash {
+                    break;
+                }
+                level += 1;
+            }
         }
         // Start the projection line at the source nearest the dimension
         // line: lowest for an x value, leftmost for a y value.
@@ -410,9 +495,16 @@ fn labels(ords: &[super::features::Ordinate], s: f64, x_axis: bool) -> (Vec<Labe
             text,
             from,
             sources: o.sources.clone(),
+            overall,
+            flip,
         });
     }
-    let levels = out.iter().map(|l| l.level + 1).max().unwrap_or(1);
+    let levels = out
+        .iter()
+        .filter(|l| !l.overall)
+        .map(|l| l.level + 1)
+        .max()
+        .unwrap_or(0);
     (out, levels, lmax)
 }
 
@@ -430,31 +522,115 @@ fn spread(tags: &mut [Tag], which: &[usize], axis: usize) {
     }
 }
 
-/// The level of an x label decides how far below the dimension line its
-/// text starts; the text runs upward along the projection line.
-fn x_text_bottom(l: &Label, lo: &Layout) -> f64 {
-    -D - 3.0 - (l.level as f64 + 1.0) * (lo.x_lmax + 2.0) + 2.0
+/// The level of an x coordinate decides how far below the view its text
+/// starts; the text runs upward along the projection line.
+fn x_text_bottom(level: usize, lmax: f64, tick: f64) -> f64 {
+    -tick - 1.0 - (level as f64 + 1.0) * (lmax + 2.0) + 2.0
 }
 
-fn y_text_right(l: &Label, lo: &Layout) -> f64 {
-    -D - 3.0 - l.level as f64 * (lo.y_lmax + 2.0)
+fn y_text_right(level: usize, lmax: f64, tick: f64) -> f64 {
+    -tick - 1.0 - level as f64 * (lmax + 2.0)
 }
 
-/// Paper boxes of the running dimensions' texts, relative to the model
-/// origin, for whoever places more text on the view.
-pub fn label_boxes(lo: &Layout) -> Vec<[f64; 4]> {
-    let mut v = Vec::new();
-    for l in &lo.xs {
-        let bottom = x_text_bottom(l, lo);
-        let w = font::width(&l.text, H);
-        v.push([l.p - 0.5 - H, bottom, l.p - 0.5, bottom + w]);
+/// The overall dimensions' own lines, sampled: the extension lines from
+/// the origin and the dimension lines.
+pub fn overall_lines(lo_xs: &[Label], lo_ys: &[Label], line: [f64; 2], out: &mut Vec<P2>) {
+    for l in lo_xs.iter().filter(|l| l.overall) {
+        sample_line([0.0, -1.0], [0.0, -line[0] - OVERSHOOT], out);
+        sample_line([-ARROW - 2.0, -line[0]], [l.p + ARROW + 2.0, -line[0]], out);
     }
-    for l in &lo.ys {
-        let right = y_text_right(l, lo);
+    for l in lo_ys.iter().filter(|l| l.overall) {
+        sample_line([-1.0, 0.0], [-line[1] - OVERSHOOT, 0.0], out);
+        sample_line([-line[1], -ARROW - 2.0], [-line[1], l.p + ARROW + 2.0], out);
+    }
+}
+
+/// How far outside the view a label's projection line ends.
+pub fn line_reach(l: &Label, lmax: f64, line: f64, tick: f64, x_axis: bool) -> f64 {
+    if l.overall {
+        line + OVERSHOOT
+    } else if l.level > 0 {
+        tick
+    } else if x_axis {
+        -x_text_bottom(0, lmax, tick)
+    } else {
+        -y_text_right(0, lmax, tick) + font::width(&l.text, H)
+    }
+}
+
+/// How an overall value sits on its dimension line of `len` mm: between
+/// the arrows, between the projection lines with the arrows outside, or
+/// past the end.
+#[derive(Clone, Copy, PartialEq)]
+enum Fit {
+    Inside,
+    ArrowsOut,
+    TextOut,
+}
+
+fn fit(text: &str, len: f64) -> Fit {
+    let tw = font::width(text, H);
+    if tw + 2.0 * ARROW + 2.0 <= len {
+        Fit::Inside
+    } else if tw + 1.5 <= len {
+        Fit::ArrowsOut
+    } else {
+        Fit::TextOut
+    }
+}
+
+fn label_boxes_of(
+    xs: &[Label],
+    ys: &[Label],
+    lmax: [f64; 2],
+    line: [f64; 2],
+    tick: [f64; 2],
+) -> Vec<[f64; 4]> {
+    let ([x_lmax, y_lmax], [x_line, y_line]) = (lmax, line);
+    let mut v = Vec::new();
+    for l in xs {
         let w = font::width(&l.text, H);
-        v.push([right - w, l.p + 0.5, right, l.p + 0.5 + H]);
+        if l.overall {
+            let y = -x_line + 1.0;
+            if fit(&l.text, l.p) == Fit::TextOut {
+                v.push([l.p + ARROW + 1.0, y, l.p + ARROW + 1.0 + w, y + H]);
+            } else {
+                v.push([l.p / 2.0 - w / 2.0, y, l.p / 2.0 + w / 2.0, y + H]);
+            }
+            continue;
+        }
+        let bottom = x_text_bottom(l.level, x_lmax, tick[0]);
+        let left = if l.flip { l.p + 0.5 } else { l.p - 0.5 - H };
+        v.push([left, bottom, left + H, bottom + w]);
+    }
+    for l in ys {
+        let w = font::width(&l.text, H);
+        if l.overall {
+            let x = -y_line - 1.0;
+            if fit(&l.text, l.p) == Fit::TextOut {
+                v.push([x - H, l.p + ARROW + 1.0, x, l.p + ARROW + 1.0 + w]);
+            } else {
+                v.push([x - H, l.p / 2.0 - w / 2.0, x, l.p / 2.0 + w / 2.0]);
+            }
+            continue;
+        }
+        let right = y_text_right(l.level, y_lmax, tick[1]);
+        let low = if l.flip { l.p - 0.5 - H } else { l.p + 0.5 };
+        v.push([right - w, low, right, low + H]);
     }
     v
+}
+
+/// Paper boxes of the dimensions' texts, relative to the model origin,
+/// for whoever places more text on the view.
+pub fn label_boxes(lo: &Layout) -> Vec<[f64; 4]> {
+    label_boxes_of(
+        &lo.xs,
+        &lo.ys,
+        [lo.x_lmax, lo.y_lmax],
+        [lo.x_line, lo.y_line],
+        [lo.x_tick, lo.y_tick],
+    )
 }
 
 /// A closed filled arrowhead with its tip at `tip`, pointing along `u`.
@@ -473,8 +649,6 @@ pub fn draw(lo: &Layout, f: &Features, c: &mut Content, o: P2) {
     let s = lo.s;
     let pp = |p: P2| [o[0] + p[0], o[1] + p[1]];
     let pm = |p: P2| [o[0] + p[0] * s, o[1] + p[1] * s];
-    let w = f.max[0] * s;
-    let h = f.max[1] * s;
     c.save();
     c.width(NARROW);
     c.solid();
@@ -487,46 +661,95 @@ pub fn draw(lo: &Layout, f: &Features, c: &mut Content, o: P2) {
         c.line([cc[0], cc[1] - e], [cc[0], cc[1] + e]);
     }
 
-    // X axis: dimension line below the blank, origin circle at x = 0.
-    let yd = -D;
-    c.line(pp([0.0, yd]), pp([w, yd]));
-    c.circle(pp([0.0, yd]), 1.25);
+    // The origin of the coordinates: the view's lower-left corner.
+    if lo.xs.iter().chain(&lo.ys).any(|l| !l.overall) {
+        c.circle(pp([0.0, 0.0]), 1.25);
+    }
+    // X axis: every coordinate a short projection line with its value
+    // along it; the overall length an ordinary dimension line below.
     for l in &lo.xs {
-        let from = pm(l.from);
-        let start_y = if l.from[1] * s < 0.5 {
-            yd + 0.0 - 0.0
-        } else {
-            from[1]
-        };
         let top = if l.from[1] * s < 0.5 {
             o[1] - 1.0
         } else {
-            start_y
+            pm(l.from)[1]
         };
-        c.line([o[0] + l.p, top], pp([l.p, yd - OVERSHOOT]));
-        if l.p > 0.5 {
-            arrow(c, pp([l.p, yd]), [1.0, 0.0]);
+        if l.overall {
+            let yd = -lo.x_line;
+            c.line(pp([0.0, -1.0]), pp([0.0, yd - OVERSHOOT]));
+            c.line([o[0] + l.p, top], pp([l.p, yd - OVERSHOOT]));
+            let tw = font::width(&l.text, H);
+            match fit(&l.text, l.p) {
+                Fit::Inside => {
+                    c.line(pp([0.0, yd]), pp([l.p, yd]));
+                    arrow(c, pp([0.0, yd]), [-1.0, 0.0]);
+                    arrow(c, pp([l.p, yd]), [1.0, 0.0]);
+                    c.text_centred(o[0] + l.p / 2.0, o[1] + yd + 1.0, H, &l.text);
+                }
+                // Too short for value and arrows: the arrows from outside.
+                Fit::ArrowsOut => {
+                    c.line(pp([-ARROW - 2.0, yd]), pp([l.p + ARROW + 2.0, yd]));
+                    arrow(c, pp([0.0, yd]), [1.0, 0.0]);
+                    arrow(c, pp([l.p, yd]), [-1.0, 0.0]);
+                    c.text_centred(o[0] + l.p / 2.0, o[1] + yd + 1.0, H, &l.text);
+                }
+                // Too short for the value too: it goes past the end.
+                Fit::TextOut => {
+                    c.line(pp([-ARROW - 2.0, yd]), pp([l.p + ARROW + 2.0 + tw, yd]));
+                    arrow(c, pp([0.0, yd]), [1.0, 0.0]);
+                    arrow(c, pp([l.p, yd]), [-1.0, 0.0]);
+                    c.text(pp([l.p + ARROW + 1.0, yd + 1.0]), H, 0.0, &l.text);
+                }
+            }
+            continue;
         }
-        let bottom = x_text_bottom(l, lo);
-        c.text(pp([l.p - 0.5, bottom]), H, 90.0, &l.text);
+        // The projection line runs on beside its value.
+        let bottom = x_text_bottom(l.level, lo.x_lmax, lo.x_tick);
+        let end = if l.level == 0 { bottom } else { -lo.x_tick };
+        c.line([o[0] + l.p, top], pp([l.p, end]));
+        let base = if l.flip { l.p + 0.5 + H } else { l.p - 0.5 };
+        c.text(pp([base, bottom]), H, 90.0, &l.text);
     }
 
-    // Y axis: dimension line left of the blank, origin circle at y = 0.
-    let xd = -D;
-    c.line(pp([xd, 0.0]), pp([xd, h]));
-    c.circle(pp([xd, 0.0]), 1.25);
+    // Y axis: the same, left of the view.
     for l in &lo.ys {
-        let from = pm(l.from);
         let right = if l.from[0] * s < 0.5 {
             o[0] - 1.0
         } else {
-            from[0]
+            pm(l.from)[0]
         };
-        c.line([right, o[1] + l.p], pp([xd - OVERSHOOT, l.p]));
-        if l.p > 0.5 {
-            arrow(c, pp([xd, l.p]), [0.0, 1.0]);
+        if l.overall {
+            let xd = -lo.y_line;
+            c.line(pp([-1.0, 0.0]), pp([xd - OVERSHOOT, 0.0]));
+            c.line([right, o[1] + l.p], pp([xd - OVERSHOOT, l.p]));
+            let tw = font::width(&l.text, H);
+            match fit(&l.text, l.p) {
+                Fit::Inside => {
+                    c.line(pp([xd, 0.0]), pp([xd, l.p]));
+                    arrow(c, pp([xd, 0.0]), [0.0, -1.0]);
+                    arrow(c, pp([xd, l.p]), [0.0, 1.0]);
+                    c.text(pp([xd - 1.0, l.p / 2.0 - tw / 2.0]), H, 90.0, &l.text);
+                }
+                Fit::ArrowsOut => {
+                    c.line(pp([xd, -ARROW - 2.0]), pp([xd, l.p + ARROW + 2.0]));
+                    arrow(c, pp([xd, 0.0]), [0.0, 1.0]);
+                    arrow(c, pp([xd, l.p]), [0.0, -1.0]);
+                    c.text(pp([xd - 1.0, l.p / 2.0 - tw / 2.0]), H, 90.0, &l.text);
+                }
+                Fit::TextOut => {
+                    c.line(pp([xd, -ARROW - 2.0]), pp([xd, l.p + ARROW + 2.0 + tw]));
+                    arrow(c, pp([xd, 0.0]), [0.0, 1.0]);
+                    arrow(c, pp([xd, l.p]), [0.0, -1.0]);
+                    c.text(pp([xd - 1.0, l.p + ARROW + 1.0]), H, 90.0, &l.text);
+                }
+            }
+            continue;
         }
-        c.text_right(o[0] + y_text_right(l, lo), o[1] + l.p + 0.5, H, &l.text);
+        let end = y_text_right(l.level, lo.y_lmax, lo.y_tick);
+        let tw = font::width(&l.text, H);
+        let stop = if l.level == 0 { end - tw } else { -lo.y_tick };
+        c.line([right, o[1] + l.p], pp([stop, l.p]));
+        let base = if l.flip { l.p - 0.5 - H } else { l.p + 0.5 };
+        c.text_right(o[0] + end, o[1] + base, H, &l.text);
     }
 
     // Callouts with leaders ending in an arrow on the feature.
@@ -604,8 +827,12 @@ mod tests {
         };
         let f = super::super::features::features(&blank);
         let lo = layout(&f, 1.0, text::Lang::Nl);
-        assert_eq!(lo.x_levels, 2, "{:?}", lo.xs);
+        // 48 is the only coordinate between the ends along x, 20 along y;
+        // 50 and 30 are the overall dimensions.
+        assert_eq!(lo.x_levels, 1, "{:?}", lo.xs);
         assert_eq!(lo.y_levels, 1);
+        assert!(lo.xs.iter().any(|l| l.overall && l.text == "50"));
+        assert!(lo.xs.iter().all(|l| l.text != "0"));
         assert!(lo.margin[1] > lo.margin[0]);
         let mut c = Content::new();
         draw(&lo, &f, &mut c, [50.0, 100.0]);

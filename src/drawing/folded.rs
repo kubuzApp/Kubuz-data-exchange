@@ -32,7 +32,6 @@ use crate::view::{Solid, Surface, P3};
 
 const SCALES: [f64; 9] = [5.0, 2.0, 1.0, 0.5, 0.2, 0.1, 0.05, 0.02, 0.01];
 const TABLE_ROW: f64 = 5.0;
-const NOTE_PITCH: f64 = 3.6;
 const TABLE_COLS: [f64; 4] = [8.0, 14.0, 14.0, 12.0];
 /// Space between neighbouring views beyond their dimensions.
 const GAP: f64 = 8.0;
@@ -84,6 +83,9 @@ pub struct Analysis {
     pub thickness: f64,
     /// Axes of the rolled zones (cylindrical outer skin without flanges).
     pub rolls: Vec<(P3, P3)>,
+    /// The wall of a hollow section (a tube): its corners are part of
+    /// the section, not bends somebody makes. With the section's axis.
+    pub wall: Option<(f64, P3)>,
 }
 
 /// Whether the solid is a folded (or rolled) sheet rather than a flat
@@ -207,6 +209,8 @@ pub fn analyse(solid: &Solid, topo: &Topology, thickness: f64) -> Result<Analysi
     }
     let mut bends: Vec<Bend> = Vec::new();
     let mut rolls = Vec::new();
+    // Every cylindrical outer-skin face: axis, radius, zone.
+    let mut corners: Vec<(P3, f64, String)> = Vec::new();
     for f in &solid.faces {
         if f.role != "outerSkin" {
             continue;
@@ -234,6 +238,7 @@ pub fn analyse(solid: &Solid, topo: &Topology, thickness: f64) -> Result<Analysi
             _ => continue,
         };
         let axis = unit(*axis);
+        corners.push((axis, *radius, f.zone_id.clone()));
         // The flanges this zone runs into, through the edges it shares
         // with planar outer-skin faces.
         // The two flanges it shares the most edge length with.
@@ -290,6 +295,13 @@ pub fn analyse(solid: &Solid, topo: &Topology, thickness: f64) -> Result<Analysi
     if flanges.is_empty() && rolls.is_empty() {
         return Err("no outer skin: not a sheet".into());
     }
+    // A hollow section: the outer skin is one zone that closes on itself,
+    // flats joined by corners along one axis. The view names no bends for
+    // it (nobody folds a tube), and its wall is the corners' difference.
+    let wall = hollow_wall(solid, &flanges, &corners);
+    if wall.is_some() {
+        bends.clear();
+    }
     // The base: the largest flange. Orient the bends from it.
     let base = (0..flanges.len())
         .max_by(|a, b| flanges[*a].area.total_cmp(&flanges[*b].area))
@@ -341,7 +353,42 @@ pub fn analyse(solid: &Solid, topo: &Topology, thickness: f64) -> Result<Analysi
         base,
         thickness,
         rolls,
+        wall,
     })
+}
+
+/// The wall thickness when the solid is a hollow section with rounded
+/// corners: no bends from the kernel, one outer zone, at least three
+/// corners along one axis and as many flats between them.
+fn hollow_wall(
+    solid: &Solid,
+    flanges: &[Flange],
+    corners: &[(P3, f64, String)],
+) -> Option<(f64, P3)> {
+    if !solid.bends.is_empty() || corners.len() < 3 || corners.len() != flanges.len() {
+        return None;
+    }
+    let (axis, r_outer, zone) = &corners[0];
+    if corners
+        .iter()
+        .any(|c| dot(c.0, *axis).abs() < 0.9999 || c.2 != *zone)
+        || flanges
+            .iter()
+            .any(|f| f.zone != *zone || dot(f.n, *axis).abs() > 1e-4)
+    {
+        return None;
+    }
+    let r_inner = solid
+        .faces
+        .iter()
+        .filter(|g| g.role == "innerSkin" && g.zone_id == *zone)
+        .filter_map(|g| match solid.surfaces.get(g.surface) {
+            Some(Surface::Cylinder { radius, .. }) => Some(*radius),
+            _ => None,
+        })
+        .fold(f64::INFINITY, f64::min);
+    let wall = r_outer - r_inner;
+    (wall.is_finite() && wall > 1e-6).then_some((wall, *axis))
 }
 
 /// The front view's frame: looking at the base flange's outer skin, the
@@ -552,6 +599,9 @@ pub struct ViewPlan {
     pub arrows: Vec<ViewArrow>,
     /// The zone an auxiliary view is limited to.
     pub zone: Option<String>,
+    /// A hollow section seen along its axis: the wall thickness, and
+    /// where its value is written (paper, relative to the view).
+    pub wall: Option<(f64, Option<P2>)>,
     pub layout: Option<Layout>,
     /// Paper margins [left, bottom, right, top] beyond the scaled view.
     pub margin: [f64; 4],
@@ -1147,6 +1197,7 @@ fn plan_views(
             arrows: vec![],
             zone: None,
             layout: None,
+            wall: None,
             margin: [0.0; 4],
         });
     }
@@ -1426,6 +1477,7 @@ fn plan_views(
             arrows: vec![],
             zone: Some(fl.zone.clone()),
             layout: None,
+            wall: None,
             margin: [0.0; 4],
         });
     }
@@ -1464,6 +1516,7 @@ fn plan_views(
         arrows: vec![],
         zone: None,
         layout: None,
+        wall: None,
         margin: [2.0; 4],
     });
     (views, minor)
@@ -1483,11 +1536,26 @@ fn place_extras(v: &mut ViewPlan, s: f64) {
         sample(seg, s, &mut obstacles);
     }
     for l in &lo.xs {
-        sample_line([l.p, l.from[1] * s], [l.p, -dims::D], &mut obstacles);
+        sample_line(
+            [l.p, l.from[1] * s],
+            [
+                l.p,
+                -dims::line_reach(l, lo.x_lmax, lo.x_line, lo.x_tick, true),
+            ],
+            &mut obstacles,
+        );
     }
     for l in &lo.ys {
-        sample_line([l.from[0] * s, l.p], [-dims::D, l.p], &mut obstacles);
+        sample_line(
+            [l.from[0] * s, l.p],
+            [
+                -dims::line_reach(l, lo.y_lmax, lo.y_line, lo.y_tick, false),
+                l.p,
+            ],
+            &mut obstacles,
+        );
     }
+    dims::overall_lines(&lo.xs, &lo.ys, [lo.x_line, lo.y_line], &mut obstacles);
     let mut boxes: Vec<[f64; 4]> = dims::label_boxes(lo);
     boxes.extend(lo.callouts.iter().map(|c| {
         let tw = font::width(&c.text, H);
@@ -1509,31 +1577,26 @@ fn place_extras(v: &mut ViewPlan, s: f64) {
     let w = v.feat.max[0] * s;
     let h = v.feat.max[1] * s;
     let mut margin = lo.margin;
-    for ang in &mut v.angles {
-        let corner = [ang.corner[0] * s, ang.corner[1] * s];
-        let bis = unit2([ang.a[0] + ang.c[0], ang.a[1] + ang.c[1]]);
-        let tw = font::width(&ang.text, H);
-        let mut r = ANGLE_R;
-        for _ in 0..8 {
-            let centre = [
-                corner[0] + bis[0] * (r + 2.5 + tw / 2.0),
-                corner[1] + bis[1] * (r + 2.5 + H / 2.0),
-            ];
-            let at = [centre[0] - tw / 2.0, centre[1] - H / 2.0];
-            let bx = [at[0] - 0.8, at[1] - 0.8, at[0] + tw + 0.8, at[1] + H + 0.8];
+    // The wall of a hollow section: its value right of the view, a leader
+    // onto the wall, where nothing else stands.
+    if let Some((wall, at)) = &mut v.wall {
+        let t = format!("t = {}", text::mm(*wall));
+        let tw = font::width(&t, H);
+        *at = None;
+        for frac in [0.3, 0.5, 0.7, 0.15, 0.85] {
+            let p = [w + 6.0, h * frac - H / 2.0];
+            let bx = [w + 0.6, p[1] - 0.8, p[0] + tw + 0.8, p[1] + H + 0.8];
             if !hit(bx, &obstacles, &boxes) {
-                ang.at = at;
-                ang.box_ = bx;
+                *at = Some(p);
+                boxes.push(bx);
+                margin[2] = margin[2].max(p[0] + tw + 1.5 - w);
                 break;
             }
-            ang.at = at;
-            ang.box_ = bx;
-            r += 4.0;
         }
-        ang.radius = r;
-        boxes.push(ang.box_);
-        // The arc and the extension line are obstacles too.
-        let n = 24;
+    }
+    for ang in &mut v.angles {
+        let corner = [ang.corner[0] * s, ang.corner[1] * s];
+        let tw = font::width(&ang.text, H);
         let a0 = ang.a[1].atan2(ang.a[0]);
         let mut sweep = ang.c[1].atan2(ang.c[0]) - a0;
         while sweep > std::f64::consts::PI {
@@ -1542,6 +1605,36 @@ fn place_extras(v: &mut ViewPlan, s: f64) {
         while sweep < -std::f64::consts::PI {
             sweep += std::f64::consts::TAU;
         }
+        // The value outside the arc: at its middle, else nearer one of
+        // its legs, else on a wider arc.
+        let mut r = ANGLE_R;
+        'fit: for k in 0..8 {
+            r = ANGLE_R + 4.0 * k as f64;
+            for frac in [0.5, 0.25, 0.75] {
+                let t = a0 + sweep * frac;
+                let dir = [t.cos(), t.sin()];
+                let centre = [
+                    corner[0] + dir[0] * (r + 2.5 + tw / 2.0),
+                    corner[1] + dir[1] * (r + 2.5 + H / 2.0),
+                ];
+                let at = [centre[0] - tw / 2.0, centre[1] - H / 2.0];
+                let bx = [at[0] - 0.8, at[1] - 0.8, at[0] + tw + 0.8, at[1] + H + 0.8];
+                if k == 0 && frac == 0.5 || !hit(bx, &obstacles, &boxes) {
+                    ang.at = at;
+                    ang.box_ = bx;
+                }
+                if !hit(bx, &obstacles, &boxes) {
+                    break 'fit;
+                }
+            }
+            if k == 7 {
+                r = ANGLE_R;
+            }
+        }
+        ang.radius = r;
+        boxes.push(ang.box_);
+        // The arc and the extension line are obstacles too.
+        let n = 24;
         for i in 0..=n {
             let t = a0 + sweep * i as f64 / n as f64;
             obstacles.push([corner[0] + r * t.cos(), corner[1] + r * t.sin()]);
@@ -1566,18 +1659,40 @@ fn place_extras(v: &mut ViewPlan, s: f64) {
         let bis = tag
             .dir
             .unwrap_or_else(|| unit2([on[0] - centre[0], on[1] - centre[1]]));
-        let mut at = [
-            on[0] + bis[0] * (TAG_R + 4.0),
-            on[1] + bis[1] * (TAG_R + 4.0),
-        ];
-        for _ in 0..40 {
-            let bx = [at[0] - TAG_R, at[1] - TAG_R, at[0] + TAG_R, at[1] + TAG_R];
-            let clash =
-                hit(bx, &obstacles, &boxes) || obstacles.iter().any(|p| dist(*p, at) < TAG_R + 0.4);
-            if !clash {
+        // Out along the bisector until the circle is clear; when the
+        // leader would then run through a dimension's value, the same
+        // again along a direction turned a little.
+        let mut at = on;
+        for turn in [0.0f64, 25.0, -25.0, 50.0, -50.0] {
+            let (sn, cs) = turn.to_radians().sin_cos();
+            let dir = [bis[0] * cs - bis[1] * sn, bis[0] * sn + bis[1] * cs];
+            let mut q = [
+                on[0] + dir[0] * (TAG_R + 4.0),
+                on[1] + dir[1] * (TAG_R + 4.0),
+            ];
+            for _ in 0..40 {
+                let bx = [q[0] - TAG_R, q[1] - TAG_R, q[0] + TAG_R, q[1] + TAG_R];
+                let clash = hit(bx, &obstacles, &boxes)
+                    || obstacles.iter().any(|p| dist(*p, q) < TAG_R + 0.4);
+                if !clash {
+                    break;
+                }
+                q = [q[0] + dir[0] * 2.0, q[1] + dir[1] * 2.0];
+            }
+            if turn == 0.0 {
+                at = q;
+            }
+            let mut leader: Vec<P2> = Vec::new();
+            sample_line(on, q, &mut leader);
+            let through = leader.iter().any(|p| {
+                boxes
+                    .iter()
+                    .any(|b| p[0] >= b[0] && p[0] <= b[2] && p[1] >= b[1] && p[1] <= b[3])
+            });
+            if !through {
+                at = q;
                 break;
             }
-            at = [at[0] + bis[0] * 2.0, at[1] + bis[1] * 2.0];
         }
         tag.at = at;
         // A leader through an earlier tag is drawn from that tag instead.
@@ -1650,7 +1765,7 @@ fn place_extras(v: &mut ViewPlan, s: f64) {
 pub struct Plan {
     pub paper: Paper,
     pub s: f64,
-    pub info_h: f64,
+    pub remarks: sheet::Remarks,
     /// Paper origin per view (model (0, 0)), and the isometric's scale.
     pub origins: Vec<P2>,
     pub iso_scale: f64,
@@ -1662,7 +1777,7 @@ fn table_h(bends: usize) -> f64 {
     if bends == 0 {
         0.0
     } else {
-        TABLE_ROW * (bends as f64 + 1.0) + 1.0
+        TABLE_ROW * (bends as f64 + 1.0)
     }
 }
 
@@ -1670,14 +1785,21 @@ fn table_h(bends: usize) -> f64 {
 /// scale.
 fn plan(
     views: &mut [ViewPlan],
-    note_lines: usize,
+    notes: &[String],
     bends: usize,
     lang: Lang,
 ) -> Result<Plan, String> {
-    let info_h = table_h(bends).max(note_lines as f64 * NOTE_PITCH + 2.0);
+    // The bend table takes the top right corner against the frame.
+    let (tw, th) = (
+        if bends > 0 {
+            TABLE_COLS.iter().sum::<f64>()
+        } else {
+            0.0
+        },
+        table_h(bends),
+    );
     let n = views.len();
     let iso = n - 1;
-    let has_aux = views.iter().any(|v| matches!(v.place, Place::Aux(_)));
     // Auxiliary views go to the cells the principal views leave free:
     // a corner between two used lines first, then a cell beside the
     // front view, then any corner.
@@ -1696,6 +1818,7 @@ fn plan(
                 used.push(c);
             }
         }
+        let long = views[0].w() > 3.0 * views[0].h();
         let col_used = |c: usize, used: &[(usize, usize)]| used.iter().any(|u| u.0 == c);
         let row_used = |r: usize, used: &[(usize, usize)]| used.iter().any(|u| u.1 == r);
         for v in views[..iso].iter() {
@@ -1703,21 +1826,36 @@ fn plan(
                 cells.push((9, 9));
                 continue;
             }
-            let order = [
-                (2, 2),
-                (0, 2),
-                (2, 0),
-                (0, 0),
-                (1, 2),
-                (1, 0),
-                (2, 1),
-                (0, 1),
-            ];
+            // A long part's extra views stack under and over the front
+            // view, so every view keeps the sheet's width.
+            let order = if long {
+                [
+                    (1, 2),
+                    (1, 0),
+                    (2, 2),
+                    (0, 2),
+                    (2, 0),
+                    (0, 0),
+                    (2, 1),
+                    (0, 1),
+                ]
+            } else {
+                [
+                    (2, 2),
+                    (0, 2),
+                    (2, 0),
+                    (0, 0),
+                    (1, 2),
+                    (1, 0),
+                    (2, 1),
+                    (0, 1),
+                ]
+            };
             let pick = order
                 .iter()
                 .copied()
                 .filter(|c| !used.contains(c))
-                .find(|&(c, r)| col_used(c, &used) && row_used(r, &used))
+                .find(|&(c, r)| long || (col_used(c, &used) && row_used(r, &used)))
                 .or_else(|| order.iter().copied().find(|c| !used.contains(c)))
                 .unwrap_or((0, 0));
             used.push(pick);
@@ -1725,19 +1863,46 @@ fn plan(
         }
     }
     for s in SCALES {
-        for s_aux in SCALES.iter().copied().filter(|x| *x <= s + 1e-9) {
-            if !has_aux && (s_aux - s).abs() > 1e-9 {
-                break;
-            }
+        // Every view at the sheet's one scale; only the pictorial may be
+        // smaller.
+        for s_aux in [s] {
             let sc_of = |p: Place| if matches!(p, Place::Aux(_)) { s_aux } else { s };
             for v in views.iter_mut().take(iso) {
                 let sc = sc_of(v.place);
-                let lo = dims::layout(&v.feat, sc, lang);
+                // The coordinates start past the angle arcs that reach
+                // below or left of the view.
+                let mut clear = [0.0f64; 2];
+                for ang in &v.angles {
+                    let corner = [ang.corner[0] * sc, ang.corner[1] * sc];
+                    let far = ANGLE_R + 2.0;
+                    for d in [
+                        ang.a,
+                        ang.c,
+                        unit2([ang.a[0] + ang.c[0], ang.a[1] + ang.c[1]]),
+                    ] {
+                        clear[0] = clear[0].max(-(corner[0] + d[0] * far));
+                        clear[1] = clear[1].max(-(corner[1] + d[1] * far));
+                    }
+                }
+                let lo = dims::layout_clear(&v.feat, sc, lang, clear);
                 v.layout = Some(lo);
                 place_extras(v, sc);
             }
-            for paper in Paper::ALL {
-                let [x0, y0, x1, y1] = paper.view_area(info_h);
+            // Beside the bend table the views go under it or left of it:
+            // whichever keeps the pictorial, the first when both do.
+            let mut pending: Option<Plan> = None;
+            for (paper, k) in Paper::ALL.into_iter().flat_map(|p| [(p, 0), (p, 1)]) {
+                if k == 0 || th == 0.0 {
+                    if let Some(p) = pending.take() {
+                        return Ok(p);
+                    }
+                }
+                if k == 1 && th == 0.0 {
+                    continue;
+                }
+                let remarks = sheet::Remarks::new(paper, notes);
+                let area = paper.view_area(remarks.above(paper));
+                let [x0, y0, x1, y1] = sheet::beside_corner(area, tw, th)[k];
                 let (aw, ah) = (x1 - x0, y1 - y0);
                 // Column and row of each view.
                 let cell = |i: usize| -> (usize, usize) {
@@ -1895,43 +2060,39 @@ fn plan(
                     col_x[iso_c] + (col_w[iso_c] - iw) / 2.0 + 2.0,
                     row_y[iso_r] + (row_h[iso_r] - ih) / 2.0 + 2.0,
                 ]);
-                return Ok(Plan {
+                let plan = Plan {
                     paper,
                     s,
-                    info_h,
+                    remarks,
                     origins,
                     iso_scale,
                     aux_scale: s_aux,
-                });
+                };
+                if let Some(p) = pending.take() {
+                    if p.iso_scale >= plan.iso_scale {
+                        return Ok(p);
+                    }
+                }
+                if k == 0 && th > 0.0 && plan.iso_scale <= 0.0 {
+                    pending = Some(plan);
+                    continue;
+                }
+                return Ok(plan);
+            }
+            if let Some(p) = pending.take() {
+                return Ok(p);
             }
         }
     }
     Err("the views fit no sheet, not even A3 at 1:100".into())
 }
 
-fn notes(a: &Analysis, minor: usize, info: &SheetInfo, lang: Lang, bbox: P3) -> Vec<String> {
+fn notes(a: &Analysis, minor: usize, lang: Lang) -> Vec<String> {
+    // Material, thickness and sizes stand in the title block.
     let mut v = Vec::new();
-    let mut mat = String::new();
-    if !info.material.is_empty() {
-        mat.push_str(info.material);
+    if a.wall.is_none() {
+        v.push(lang.t("outside_note").to_string());
     }
-    if info.thickness > 0.0 {
-        if !mat.is_empty() {
-            mat.push_str(", ");
-        }
-        mat.push_str(&format!("t = {}", text::mm(info.thickness)));
-    }
-    if !mat.is_empty() {
-        v.push(format!("{}: {mat}", lang.t("material")));
-    }
-    v.push(format!(
-        "{}: {} × {} × {}",
-        lang.t("size"),
-        text::mm(bbox[0]),
-        text::mm(bbox[1]),
-        text::mm(bbox[2])
-    ));
-    v.push(lang.t("outside_note").to_string());
     if !a.bends.is_empty() {
         let r0 = a.bends[0].r_inner.min(a.bends[0].r_outer);
         if a.bends
@@ -1942,10 +2103,9 @@ fn notes(a: &Analysis, minor: usize, info: &SheetInfo, lang: Lang, bbox: P3) -> 
         }
         v.push(lang.t("angle_note").to_string());
     }
-    if minor > 0 {
+    if minor > 0 && a.wall.is_none() {
         v.push(lang.t("minor_note_folded").to_string());
     }
-    v.push(format!("{}. {}.", lang.t("mm"), lang.t("deburr")));
     v
 }
 
@@ -1986,8 +2146,15 @@ pub fn sheet(
     {
         bbox[2] = v.feat.max[1];
     }
-    let note_lines = notes(&a, minor, info, lang, bbox);
-    let p = plan(&mut views, note_lines.len(), a.bends.len(), lang)?;
+    if let Some((wall, axis)) = a.wall {
+        for v in views.iter_mut() {
+            if v.place != Place::Iso && dot(v.proj.basis.d, axis).abs() > 0.9999 {
+                v.wall = Some((wall, None));
+            }
+        }
+    }
+    let note_lines = notes(&a, minor, lang);
+    let p = plan(&mut views, &note_lines, a.bends.len(), lang)?;
     let paper = p.paper;
     let s = p.s;
     let mut c = Content::new();
@@ -2008,85 +2175,38 @@ pub fn sheet(
         approved_date: meta.approved_date.clone(),
         scale: text::scale(s),
         material: info.material.to_string(),
-        thickness: if info.thickness > 0.0 {
-            format!("{} mm", text::mm(info.thickness))
-        } else {
-            String::new()
+        thickness: match a.wall {
+            Some((w, _)) => format!("{} mm", text::mm(w)),
+            None if info.thickness > 0.0 => format!("{} mm", text::mm(info.thickness)),
+            None => String::new(),
         },
-        weight: String::new(),
+        weight: info.weight.map(super::lists::kg).unwrap_or_default(),
         extents: format!(
             "{} × {} × {}",
             text::mm(bbox[0]),
             text::mm(bbox[1]),
             text::mm(bbox[2])
         ),
+        general: lang.t("deburr").to_string(),
+        ..sheet::TitleValues::default()
     };
     sheet::title_values(&mut c, paper, lang, &tv);
     let scale_text = text::scale(s);
-    let v = |_c: &mut Content, _key: &str, _h: f64, _t: &str| {};
-    v(&mut c, "title", 5.0, info.title);
-    let id = if meta.number.is_empty() {
-        format!("P-{:03}", info.index)
-    } else {
-        format!("{}-{:03}", meta.number, info.index)
-    };
-    v(&mut c, "id", 5.0, &id);
-    v(&mut c, "created", 2.5, &meta.created_by);
-    v(&mut c, "approved", 2.5, &meta.approved_by);
-    v(&mut c, "date", 2.5, &meta.date);
-    v(&mut c, "material", 2.5, info.material);
-    if info.thickness > 0.0 {
-        v(
-            &mut c,
-            "thickness",
-            2.5,
-            &format!("{} mm", text::mm(info.thickness)),
-        );
-    }
-    v(&mut c, "quantity", 2.5, &format!("{}", info.part_ids.len()));
-    v(&mut c, "doctype", 2.5, lang.t("detail"));
-    v(&mut c, "status", 2.5, &meta.status);
-    v(&mut c, "revision", 2.5, &meta.revision);
-    v(&mut c, "scale", 3.5, &scale_text);
-    v(
-        &mut c,
-        "sheet",
-        3.5,
-        &format!("{} / {}", info.index, info.total),
-    );
-    v(&mut c, "format", 3.5, paper.name());
-    v(&mut c, "tolerances", 2.5, &meta.tolerances);
-    v(
-        &mut c,
-        "blank",
-        3.5,
-        &format!(
-            "{} × {} × {}",
-            text::mm(bbox[0]),
-            text::mm(bbox[1]),
-            text::mm(bbox[2])
-        ),
-    );
 
-    // Notes and bend table in the info strip.
-    let (sx, sy, sw) = paper.info_strip();
+    // What the title block cannot say, in the remarks cell against it;
+    // the bend table in the top right corner against the frame.
+    p.remarks.draw(&mut c, paper, lang);
+    let [_, _, fx1, fy1] = paper.frame();
     let th = table_h(a.bends.len());
     let tw: f64 = TABLE_COLS.iter().sum();
-    let note_w = if th > 0.0 { sw - tw - 4.0 } else { sw };
-    let mut y = sy + p.info_h - 1.0 - 2.5;
-    for line in &note_lines {
-        let (t, h) = sheet::shrink_to(line, 2.5, note_w - 2.0);
-        c.text([sx + 1.0, y], h, 0.0, &t);
-        y -= NOTE_PITCH;
-    }
     let mut bend_reports = Vec::new();
     if th > 0.0 {
-        let tx = sx + sw - tw;
-        let ty = sy + p.info_h - th;
+        let tx = fx1 - tw;
+        let ty = fy1 - th;
         c.width(NARROW);
-        c.rect_stroke(tx, ty, tw, th - 1.0);
+        c.rect_stroke(tx, ty, tw, th);
         let heads = ["bend", "angle", "direction", "inside_r"];
-        let mut row_y = ty + th - 1.0 - TABLE_ROW;
+        let mut row_y = ty + th - TABLE_ROW;
         let mut x = tx;
         c.line([tx, row_y], [tx + tw, row_y]);
         for (i, k) in heads.iter().enumerate() {
@@ -2094,7 +2214,7 @@ pub fn sheet(
             c.text([x + 0.8, row_y + 1.5], h, 0.0, &t);
             x += TABLE_COLS[i];
             if i + 1 < heads.len() {
-                c.line([x, ty], [x, ty + th - 1.0]);
+                c.line([x, ty], [x, ty + th]);
             }
         }
         for (i, b) in a.bends.iter().enumerate() {
@@ -2196,16 +2316,20 @@ pub fn sheet(
             draw(&mut c, &view.proj.hidden);
             c.solid();
         }
-        c.width(NARROW);
+        // Tangent edges: thinner and light grey, so they do not read as
+        // edges of the part.
+        c.width(NARROW * 0.7);
+        c.stroke_gray(0.6);
         draw(&mut c, &view.proj.smooth);
+        c.stroke_gray(0.0);
         c.width(if i == iso { NARROW } else { WIDE });
         draw(&mut c, &view.proj.visible);
         if i == iso {
-            // Title with the scale when it differs.
+            // A pictorial needs no name; only its scale when it differs.
             let title = if (sv - s).abs() > 1e-9 {
-                format!("{} {}", lang.t("isometric"), text::scale(sv))
+                text::scale(sv)
             } else {
-                lang.t("isometric").to_string()
+                String::new()
             };
             c.text([o[0], o[1] - 2.0 - 3.5], 3.5, 0.0, &title);
             view_reports.push(ViewReport {
@@ -2332,6 +2456,24 @@ pub fn sheet(
                     sources: l.sources.clone(),
                 });
             }
+        }
+        if let Some((wall, Some(at))) = view.wall {
+            let t = format!("t = {}", text::mm(wall));
+            let y = o[1] + at[1] + H / 2.0;
+            let tip = [o[0] + view.feat.max[0] * sv, y];
+            c.width(NARROW);
+            c.line([o[0] + at[0] - 0.8, y], tip);
+            arrow(&mut c, tip, [-1.0, 0.0]);
+            c.text([o[0] + at[0], o[1] + at[1]], H, 0.0, &t);
+            dimensions.push(DimReport {
+                section: None,
+                kind: "wall".into(),
+                axis: Some(view.place.name()),
+                value: wall,
+                text: t,
+                count: None,
+                sources: vec![],
+            });
         }
         for co in &lo.callouts {
             dimensions.push(DimReport {

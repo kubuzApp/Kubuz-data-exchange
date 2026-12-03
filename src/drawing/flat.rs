@@ -16,14 +16,12 @@ use super::sheet::{self, Paper, TitleValues};
 use super::text::{self, Lang};
 use super::Meta;
 use crate::dxf::blank::{Blank, Seg, P2};
-use crate::pdf::{font, Content, Doc};
+use crate::pdf::{Content, Doc};
 
 /// ISO 5455 scales, largest first.
 pub(crate) const SCALES: [f64; 9] = [5.0, 2.0, 1.0, 0.5, 0.2, 0.1, 0.05, 0.02, 0.01];
-const VIEW_TITLE_H: f64 = 8.0;
 const SECTION_TITLE_H: f64 = 7.0;
 const TABLE_ROW: f64 = 5.0;
-const NOTE_PITCH: f64 = 3.6;
 const TABLE_COLS: [f64; 5] = [8.0, 14.0, 14.0, 12.0, 14.0];
 /// Between the flat pattern's box and a section's.
 const GAP: f64 = 6.0;
@@ -201,6 +199,8 @@ pub struct SheetInfo<'a> {
     pub part_ids: &'a [String],
     pub material: &'a str,
     pub thickness: f64,
+    /// Per piece, kg, when the lists know it.
+    pub weight: Option<f64>,
     /// The position this blank is the mirror image of.
     pub mirror_of: Option<usize>,
     /// The parts list's page, which the title block links back to.
@@ -220,7 +220,8 @@ pub struct Plan {
     pub s: f64,
     pub origin: P2,
     pub layout: Layout,
-    pub info_h: f64,
+    /// What the sheet says beyond its title block.
+    pub remarks: sheet::Remarks,
     pub sections: Vec<Placed>,
     /// The isometric pictorial's scale and paper origin, when it fits.
     pub iso: Option<(f64, P2)>,
@@ -231,62 +232,34 @@ pub struct Plan {
 /// dozens of fold lines; their table runs on in columns side by side.
 const TABLE_MAX_ROWS: usize = 14;
 const TABLE_GAP: f64 = 2.0;
-/// The notes keep at least this much of the info strip beside the table.
-const MIN_NOTE_W: f64 = 60.0;
 
-/// Columns and rows per column of the bend table on a sheet whose info
-/// strip is `strip_w` wide: as many columns as leave the notes their room.
-fn table_grid(bends: usize, strip_w: f64) -> (usize, usize) {
-    let col_w: f64 = TABLE_COLS.iter().sum();
-    let fit =
-        (((strip_w - 6.0 - MIN_NOTE_W + TABLE_GAP) / (col_w + TABLE_GAP)).floor() as usize).max(1);
-    let cols = bends.div_ceil(TABLE_MAX_ROWS).clamp(1, fit);
+/// Columns and rows per column of the bend table, which stands in the
+/// sheet's top right corner against the frame: at most two columns.
+fn table_grid(bends: usize) -> (usize, usize) {
+    let cols = bends.div_ceil(TABLE_MAX_ROWS).clamp(1, 2);
     (cols, bends.div_ceil(cols))
 }
 
-fn table_h(bends: usize, strip_w: f64) -> f64 {
+fn table_h(bends: usize) -> f64 {
     if bends == 0 {
         0.0
     } else {
-        TABLE_ROW * (table_grid(bends, strip_w).1 as f64 + 1.0) + 1.0
+        TABLE_ROW * (table_grid(bends).1 as f64 + 1.0)
     }
 }
 
-fn table_w(bends: usize, strip_w: f64) -> f64 {
-    let cols = table_grid(bends, strip_w).0 as f64;
+fn table_w(bends: usize) -> f64 {
+    if bends == 0 {
+        return 0.0;
+    }
+    let cols = table_grid(bends).0 as f64;
     TABLE_COLS.iter().sum::<f64>() * cols + TABLE_GAP * (cols - 1.0).max(0.0)
 }
 
 fn notes(blank: &Blank, f: &Features, info: &SheetInfo, lang: Lang, sections: bool) -> Vec<String> {
-    let mut v = Vec::new();
-    let mut mat = String::new();
-    if !info.material.is_empty() {
-        mat.push_str(info.material);
-    }
-    if info.thickness > 0.0 {
-        if !mat.is_empty() {
-            mat.push_str(", ");
-        }
-        mat.push_str(&format!("t = {}", text::mm(info.thickness)));
-    }
-    if !mat.is_empty() {
-        v.push(format!("{}: {mat}", lang.t("material")));
-    }
-    v.push(format!(
-        "{}: {} × {}",
-        lang.t("blank"),
-        text::mm(blank.max[0]),
-        text::mm(blank.max[1])
-    ));
-    if let Some(e) = section::folded_extents(blank, info.thickness) {
-        v.push(format!(
-            "{}: {} × {} × {}",
-            lang.t("folded_size"),
-            text::mm(e[0]),
-            text::mm(e[1]),
-            text::mm(e[2])
-        ));
-    }
+    // Material, thickness, sizes and the DXF file stand in the title
+    // block; here only what the title block cannot say.
+    let mut v = vec![format!("{}.", capital(lang.t("flat_sub")))];
     v.push(lang.t("chain_note").to_string());
     if f.minor > 0 {
         v.push(lang.t("minor_note").to_string());
@@ -295,23 +268,27 @@ fn notes(blank: &Blank, f: &Features, info: &SheetInfo, lang: Lang, sections: bo
         v.push(lang.t("curve_note").to_string());
     }
     v.extend(mill_notes(blank, lang));
-    if blank.bends.is_empty() {
-        v.push(lang.t("no_bends").to_string());
-    } else {
+    if !blank.bends.is_empty() {
         v.push(lang.t("bend_note").to_string());
     }
     if sections {
         v.push(lang.t("section_note").to_string());
     }
-    v.push(format!("{}. {}.", lang.t("mm"), lang.t("deburr")));
     if let Some(m) = info.mirror_of {
         v.push(format!(
             "{}.",
             lang.t("mirror_of").replace("{}", &m.to_string())
         ));
     }
-    v.push(format!("DXF: {}.dxf", info.part_ids[0]));
     v
+}
+
+fn capital(s: &str) -> String {
+    let mut ch = s.chars();
+    match ch.next() {
+        Some(f) => f.to_uppercase().collect::<String>() + ch.as_str(),
+        None => String::new(),
+    }
 }
 
 /// One line per kind of mill on the blank (countersinks by size and
@@ -354,21 +331,25 @@ pub fn plan(
     f: &Features,
     blank: &Blank,
     t: f64,
-    note_lines: usize,
+    notes: &[String],
     lang: Lang,
 ) -> Result<Plan, String> {
-    let info_h_on = |paper: Paper| {
-        table_h(blank.bends.len(), paper.info_strip().2).max(note_lines as f64 * NOTE_PITCH + 2.0)
-    };
     let iso = super::iso::isometric(blank, t);
+    let (tw, th) = (table_w(blank.bends.len()), table_h(blank.bends.len()));
     let mut best: Option<(f64, Plan)> = None;
     for s in SCALES {
-        for paper in Paper::ALL {
-            let info_h = info_h_on(paper);
+        for (paper, k) in Paper::ALL.into_iter().flat_map(|p| [(p, 0), (p, 1)]) {
+            let remarks = sheet::Remarks::new(paper, notes);
             let lo = dims::layout(f, &blank.bends, s, lang);
-            let [x0, y0, x1, y1] = paper.view_area(info_h);
+            // The bend table takes the top right corner: the views go
+            // under it or left of it.
+            let area = paper.view_area(remarks.above(paper));
+            let [x0, y0, x1, y1] = sheet::beside_corner(area, tw, th)[k];
+            if k == 1 && th == 0.0 {
+                continue;
+            }
             let need_w = f.max[0] * s + lo.margin[0] + lo.margin[2];
-            let need_h = f.max[1] * s + lo.margin[1] + lo.margin[3] + VIEW_TITLE_H;
+            let need_h = f.max[1] * s + lo.margin[1] + lo.margin[3];
             let (aw, ah) = (x1 - x0, y1 - y0);
             if need_w > aw || need_h > ah {
                 continue;
@@ -387,7 +368,7 @@ pub fn plan(
                             s,
                             origin: [ox, oy],
                             layout: lo,
-                            info_h,
+                            remarks,
                             sections: vec![],
                             iso: None,
                             iso_lines: None,
@@ -414,7 +395,7 @@ pub fn plan(
                 grown[3] = grown[3].max(bx[3]);
             }
             let need_w = grown[2] - grown[0];
-            let need_h = grown[3] - grown[1] + VIEW_TITLE_H;
+            let need_h = grown[3] - grown[1];
             if need_w > aw || need_h > ah {
                 continue;
             }
@@ -511,7 +492,7 @@ pub fn plan(
                         s,
                         origin,
                         layout: lo,
-                        info_h,
+                        remarks,
                         sections: placed,
                         iso: iso_at,
                         iso_lines: None,
@@ -690,7 +671,7 @@ pub fn sheet(
     let f = features(blank);
     let t = info.thickness;
     let note_lines = notes(blank, &f, info, lang, !blank.bends.is_empty());
-    let p = plan(&f, blank, t, note_lines.len(), lang)?;
+    let p = plan(&f, blank, t, &note_lines, lang)?;
     let paper = p.paper;
     let o = p.origin;
     let s = p.s;
@@ -722,23 +703,30 @@ pub fn sheet(
         weight: weight(blank, &f, t, info.material, meta)
             .map(kg)
             .unwrap_or_default(),
-        extents: format!("{} × {}", text::mm(blank.max[0]), text::mm(blank.max[1])),
+        extents: extents
+            .map(|e| {
+                format!(
+                    "{} × {} × {}",
+                    text::mm(e[0]),
+                    text::mm(e[1]),
+                    text::mm(e[2])
+                )
+            })
+            .unwrap_or_default(),
+        blank: format!("{} × {}", text::mm(blank.max[0]), text::mm(blank.max[1])),
+        file: format!("{}.dxf", info.part_ids[0]),
+        general: lang.t("deburr").to_string(),
     };
     sheet::title_values(&mut c, paper, lang, &tv);
 
-    // Notes bottom left, the bend table beside them on the same baseline.
-    let (sx, sy, sw) = paper.info_strip();
-    let th = table_h(blank.bends.len(), sw);
-    let tw = table_w(blank.bends.len(), sw);
+    // What the title block cannot say, in the remarks cell against it;
+    // the bend table in the top right corner against the frame.
+    p.remarks.draw(&mut c, paper, lang);
+    let [_, _, fx1, fy1] = paper.frame();
+    let th = table_h(blank.bends.len());
+    let tw = table_w(blank.bends.len());
     let col_w: f64 = TABLE_COLS.iter().sum();
-    let (_, rows) = table_grid(blank.bends.len(), sw);
-    let note_w = if th > 0.0 { sw - tw - 6.0 } else { sw };
-    let mut y = sy + 1.0 + (note_lines.len() as f64 - 1.0) * NOTE_PITCH + 0.5;
-    for line in &note_lines {
-        let (tt, h) = sheet::shrink_to(line, 2.5, note_w - 2.0);
-        c.text([sx + 1.0, y], h, 0.0, &tt);
-        y -= NOTE_PITCH;
-    }
+    let (_, rows) = table_grid(blank.bends.len());
     let mut bend_reports = Vec::new();
     for (i, b) in blank.bends.iter().enumerate() {
         bend_reports.push(BendReport {
@@ -757,13 +745,13 @@ pub fn sheet(
         });
     }
     if th > 0.0 {
-        let ty = sy + 1.0;
+        let ty = fy1 - th;
         c.width(NARROW);
         let heads = ["bend", "direction", "angle", "inside_r", "allowance"];
         for (ci, chunk) in blank.bends.chunks(rows.max(1)).enumerate() {
-            let tx = sx + note_w + 6.0 + ci as f64 * (col_w + TABLE_GAP);
-            c.rect_stroke(tx, ty, col_w, th - 1.0);
-            let mut row_y = ty + th - 1.0 - TABLE_ROW;
+            let tx = fx1 - tw + ci as f64 * (col_w + TABLE_GAP);
+            c.rect_stroke(tx, ty, col_w, th);
+            let mut row_y = ty + th - TABLE_ROW;
             let mut x = tx;
             c.line([tx, row_y], [tx + col_w, row_y]);
             for (i, k) in heads.iter().enumerate() {
@@ -771,7 +759,7 @@ pub fn sheet(
                 c.text([x + 0.8, row_y + 1.5], h, 0.0, &tt);
                 x += TABLE_COLS[i];
                 if i + 1 < heads.len() {
-                    c.line([x, ty], [x, ty + th - 1.0]);
+                    c.line([x, ty], [x, ty + th]);
                 }
             }
             for (k, b) in chunk.iter().enumerate() {
@@ -799,19 +787,6 @@ pub fn sheet(
             }
         }
     }
-
-    // View title, below the centring mark that reaches 5 mm into the frame.
-    let [ax0, _, _, ay1] = paper.view_area(p.info_h);
-    c.text([ax0 + 1.0, ay1 - 7.5], 5.0, 0.0, lang.t("flat"));
-    c.text(
-        [
-            ax0 + 1.0 + font::width(lang.t("flat"), 5.0) + 3.0,
-            ay1 - 7.5,
-        ],
-        2.5,
-        0.0,
-        lang.t("flat_sub"),
-    );
 
     // The outline, wide.
     c.width(WIDE);
@@ -931,10 +906,12 @@ pub fn sheet(
                 c.polyline(&simple, false);
             }
         }
-        let mut title = lang.t("isometric").to_string();
-        if (ss - s).abs() > 1e-9 {
-            title.push_str(&format!(" ({})", text::scale(ss)));
-        }
+        // A pictorial needs no name; only its scale when it differs.
+        let title = if (ss - s).abs() > 1e-9 {
+            text::scale(ss)
+        } else {
+            String::new()
+        };
         let bbox = [
             io[0] + iso.bbox[0] * ss,
             io[1] + iso.bbox[1] * ss,

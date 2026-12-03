@@ -6,7 +6,9 @@
 //! the blank run the bend chains, from one edge over every bend line to
 //! the other edge (the back-gauge settings), then the chain of the
 //! outline's corners, then the overall size. Above and right run the
-//! holes, from the edge over every hole centre to the far edge. Bend lines
+//! holes, from the edge over every hole centre to the far edge; holes that
+//! all lie in the lower (or left) half of the blank get their chain below
+//! (or left), nearest the part, so no extension line crosses the part. Bend lines
 //! that are oblique get their own chain along their own direction. Each
 //! value is written once, above its dimension line; where it does not fit
 //! between the extension lines it is raised, or set beyond the end of the
@@ -464,6 +466,11 @@ pub fn layout(f: &Features, blank_bends: &[BendLine], s: f64, lang: Lang) -> Lay
         let hi = f.max[axis];
         let mut bend_st: Vec<Station> = Vec::new();
         let mut hole_st: Vec<Station> = Vec::new();
+        // Holes that all lie in the half of the blank nearest the bottom
+        // (or left) edge are dimensioned on that side, so no extension
+        // line runs across the part to the far side.
+        let mut hole_near: Vec<Station> = Vec::new();
+        let half = f.max[1 - axis] / 2.0;
         let mut out_st: Vec<Station> = Vec::new();
         for o in ords {
             if o.value <= lo + SAME || o.value >= hi - SAME {
@@ -504,13 +511,19 @@ pub fn layout(f: &Features, blank_bends: &[BendLine], s: f64, lang: Lang) -> Lay
                 });
             } else if is_hole {
                 let run = field_run(f, &sources, axis, o.value);
-                hole_st.push(Station {
+                let near = o.points.iter().all(|p| dot(*p, e) < half - SAME);
+                let st = Station {
                     t: o.value,
-                    from: pick(1.0),
+                    from: pick(if near { -1.0 } else { 1.0 }),
                     sources,
                     no_gap: false,
                     run,
-                });
+                };
+                if near {
+                    hole_near.push(st);
+                } else {
+                    hole_st.push(st);
+                }
             } else if locatable(f, &sources, n) {
                 out_st.push(Station {
                     t: o.value,
@@ -522,6 +535,9 @@ pub fn layout(f: &Features, blank_bends: &[BendLine], s: f64, lang: Lang) -> Lay
             }
         }
         let mut below: Vec<(&'static str, Vec<Station>)> = Vec::new();
+        if !hole_near.is_empty() {
+            below.push(("hole", hole_near));
+        }
         if !bend_st.is_empty() {
             below.push(("bend", bend_st));
         }

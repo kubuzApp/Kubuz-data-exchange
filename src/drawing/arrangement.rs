@@ -104,7 +104,6 @@ pub struct Plan {
 }
 
 const GAP: f64 = 12.0;
-const LABEL_H: f64 = 3.5;
 /// A value's baseline above its dimension line.
 const TEXT_UP: f64 = 1.5;
 /// A dimension row: the line and its text.
@@ -313,7 +312,7 @@ pub fn sheet(
 ) -> ArrangementReport {
     let paper = Paper::A3;
     let notes = [lang.t("arrangement_note")];
-    let (mut c, area) = lists::begin(paper, lang, lang.t("arrangement"), "", &notes);
+    let (mut c, area) = lists::begin(paper, lang, &notes);
     let ext = plan.ext;
     let (lx, ly, lz) = (ext[3] - ext[0], ext[4] - ext[1], ext[5] - ext[2]);
     let nx = plan.runs.iter().filter(|r| r.axis == 0).count() as f64;
@@ -324,18 +323,28 @@ pub fn sheet(
     // the top view, the y runs and the width under the left view.
     // A run row's text reaches dims::H + 1,5 above its line.
     let nb = if plan.bays.is_some() { 1.0 } else { 0.0 };
-    let above = LABEL_H
-        + 2.5
-        + if nx + nb > 0.0 {
-            (nx + nb) * ROW + 2.0 + 2.0 * (dims::H + 1.5) + 1.0
-        } else {
-            0.0
-        };
-    let left_of = (nz + 1.0) * ROW + 4.0;
+    let above = if nx + nb > 0.0 {
+        (nx + nb) * ROW + 2.0 + 2.0 * (dims::H + 1.5) + 1.0
+    } else {
+        0.0
+    };
+    // The levels of the first bay stand left of the front view, those of
+    // the last bay right of it; only the bays between keep theirs inside.
+    let leveled: Vec<usize> = plan
+        .bays
+        .iter()
+        .flat_map(|b| b.bays.iter().enumerate())
+        .filter(|(_, bay)| !bay.levels.is_empty())
+        .map(|(i, _)| i)
+        .collect();
+    let n_bays = plan.bays.as_ref().map_or(0, |b| b.bays.len());
+    let levels_left = leveled.contains(&0);
+    let levels_right = n_bays > 1 && leveled.contains(&(n_bays - 1));
+    let nl = if levels_left { 1.0 } else { 0.0 };
+    let left_of = (nz + nl + 1.0) * ROW + 4.0;
     let below_top = ROW + 4.0;
     let below_left = (ny + 1.0) * ROW + 4.0;
-    // Room for the scale text under the caption.
-    let top = area[3] - 6.0;
+    let top = area[3];
     let (aw, ah) = (area[2] - area[0], top - area[1]);
     // A chain's end value that does not fit its piece is written beyond
     // the chain's end, into the gap between the views: the gaps grow to
@@ -363,7 +372,8 @@ pub fn sheet(
             .map(|r| end_w(r, first))
             .fold(0.0, f64::max)
     };
-    let gap_h = GAP.max(reach(1, true)).max(reach(0, false));
+    let gap_h =
+        GAP.max(reach(1, true)).max(reach(0, false)) + if levels_right { ROW + 4.0 } else { 0.0 };
     // A bay's first level, from the floor, is often too short for its
     // value, which then stands under the floor line.
     let floor_w = plan
@@ -373,13 +383,13 @@ pub fn sheet(
         .filter_map(|b| b.levels.first())
         .map(|z| font::width(&text::mm(z - ext[2]), dims::H) + dims::ARROW_L + 3.0)
         .fold(0.0, f64::max);
-    let gap_v = GAP.max(reach(2, true).max(floor_w) + LABEL_H + 2.5);
+    let gap_v = GAP.max(reach(2, true).max(floor_w) + 2.5);
     let fits = |s: f64| {
         let w = left_of + lx * s + gap_h + ly * s + 4.0;
         let h = above + lz * s + (gap_v + ly * s + below_top).max(below_left) + 1.0;
         w <= aw && h <= ah
     };
-    let s = super::flat::SCALES
+    let s = super::sheet::OVERVIEW_SCALES
         .iter()
         .copied()
         .find(|&s| fits(s))
@@ -387,9 +397,13 @@ pub fn sheet(
     let scale_text = text::scale(s);
     let w = left_of + lx * s + gap_h + ly * s + 4.0;
     let h = above + lz * s + (gap_v + ly * s + below_top).max(below_left) + 1.0;
-    // Centred in the area.
-    let x0 = area[0] + (aw - w).max(0.0) / 2.0;
-    let y1 = top - (ah - h).max(0.0) / 2.0;
+    // The white that is left goes in three: before the views, between
+    // them and after them, so the views spread over the sheet.
+    let (spare_w, spare_h) = ((aw - w).max(0.0), (ah - h).max(0.0));
+    let gap_h = gap_h + spare_w / 3.0;
+    let gap_v = gap_v + spare_h / 3.0;
+    let x0 = area[0] + spare_w / 3.0;
+    let y1 = top - spare_h / 3.0;
     // The front view: x right, z up.
     let fx0 = x0 + left_of;
     let fx1 = fx0 + lx * s;
@@ -431,12 +445,7 @@ pub fn sheet(
             bbox: bx,
         });
     }
-    c.text([area[0] + 1.0, area[3] - 4.0], 3.5, 0.0, &scale_text);
-    // View names above the views (ISO 128-30).
-    let label_y = y1 - LABEL_H;
-    c.text_centred((fx0 + fx1) / 2.0, label_y, LABEL_H, lang.t("view_front"));
-    c.text_centred((lx0 + lx1) / 2.0, label_y, LABEL_H, lang.t("view_left"));
-    c.text_centred((fx0 + fx1) / 2.0, ty1 + 2.5, LABEL_H, lang.t("view_top"));
+    // No view names: first-angle projection says which view is which.
 
     // Dimensions.
     c.width(dims::NARROW);
@@ -489,7 +498,7 @@ pub fn sheet(
         fp(ext[0], ext[2]),
         fp(ext[0], ext[5]),
         [-1.0, 0.0],
-        -(fx0 - (nz + 1.0) * ROW - 2.0),
+        -(fx0 - (nz + nl + 1.0) * ROW - 2.0),
     ));
     // The runs, one row each, inside the overall dimension.
     let (mut kx, mut ky, mut kz) = (0.0, 0.0, 0.0);
@@ -595,20 +604,27 @@ pub fn sheet(
                 first: Some(w[0]),
             });
         }
-        // Each bay's levels from the floor, inside the bay near its left
-        // upright, the extension lines along the levels themselves.
-        for bay in &b.bays {
+        // Each bay's levels from the floor: the first bay's left of the
+        // view, the last bay's right of it, a bay between them inside
+        // near its left upright, the extension lines along the levels.
+        for (i, bay) in b.bays.iter().enumerate() {
             if bay.levels.is_empty() {
                 continue;
             }
             let room = (bay.inner[1] - bay.inner[0]) * s;
             let off = (0.25 * room).max(dims::H + 3.0).min(room / 2.0);
-            let line = fp(bay.inner[0], 0.0)[0] + off;
+            let (edge, v, line) = if i == 0 && levels_left {
+                (ext[0], [-1.0, 0.0], -(fx0 - (nz + 1.0) * ROW - 2.0))
+            } else if i + 1 == n_bays && levels_right {
+                (ext[3], [1.0, 0.0], fx1 + ROW + 2.0)
+            } else {
+                (bay.inner[0], [1.0, 0.0], fp(bay.inner[0], 0.0)[0] + off)
+            };
             let mut from = ext[2];
             let mut pieces = Vec::new();
             for &z in &bay.levels {
                 let t = text::mm(z - from);
-                pieces.push((fp(bay.inner[0], from), fp(bay.inner[0], z), t.clone()));
+                pieces.push((fp(edge, from), fp(edge, z), t.clone()));
                 dimensions.push(DimReport {
                     kind: "level".into(),
                     axis: "z".into(),
@@ -622,7 +638,7 @@ pub fn sheet(
                 });
                 from = z;
             }
-            chain(&mut c, &pieces, [1.0, 0.0], line);
+            chain(&mut c, &pieces, v, line);
         }
     }
 
