@@ -79,14 +79,15 @@ jobs:
             target/release/examples/view2pdf "$v" "out/pdf/$n.pdf"
           done
           python -I judge/judge_pdf.py --dxf out/dxf --views fixtures --verapdf verapdf.jar out/pdf/*.pdf
-      # The mesh fixtures as GLB, STL and OBJ, read back by trimesh and the
-      # Khronos glTF validator, against the view they came from.
+      # The mesh fixtures as GLB, STL, OBJ and USDZ, read back by trimesh,
+      # the Khronos glTF validator and Pixar's USD library, against the view
+      # they came from.
       - name: Write and judge every mesh file
         run: |
-          pip install trimesh==4.6.8 networkx==3.4.2
+          pip install trimesh==4.6.8 networkx==3.4.2 usd-core==26.11
           npm install --no-save --prefix out/gv gltf-validator@2.0.0-dev.3.10
           for v in fixtures/mesh_*.view.json fixtures/kernelmesh_*.view.json; do
-            for f in glb stl obj; do target/release/examples/view2mesh "$v" "$f" out/mesh; done
+            for f in glb stl obj usdz; do target/release/examples/view2mesh "$v" "$f" out/mesh; done
           done
           python -I judge/judge_mesh.py --views fixtures --gltf-validator out/gv/node_modules out/mesh/*
 

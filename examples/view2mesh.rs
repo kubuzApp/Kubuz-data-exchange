@@ -1,12 +1,12 @@
-//! `cargo run --example view2mesh -- view.json glb|stl|obj out-dir [name] [lang]`
+//! `cargo run --example view2mesh -- view.json glb|stl|obj|usdz out-dir [name] [lang]`
 //!
-//! Writes `<name>.glb`, `<name>.stl`, or `<name>.obj` + `<name>.mtl` into
+//! Writes `<name>.glb`, `<name>.stl`, `<name>.usdz`, or `<name>.obj` + `<name>.mtl` into
 //! `out-dir`. The view's solids must be triangle meshes.
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     if args.len() < 3 {
-        eprintln!("usage: view2mesh view.json glb|stl|obj out-dir [name] [lang]");
+        eprintln!("usage: view2mesh view.json glb|stl|obj|usdz out-dir [name] [lang]");
         std::process::exit(2);
     }
     let json = std::fs::read_to_string(&args[0]).expect("read view");

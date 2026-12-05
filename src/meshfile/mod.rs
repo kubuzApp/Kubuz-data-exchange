@@ -1,5 +1,6 @@
 //! Mesh files from a view whose solids are triangle meshes: **GLB**
-//! (glTF 2.0, binary), **STL** (binary) and **OBJ** with its MTL.
+//! (glTF 2.0, binary), **STL** (binary), **OBJ** with its MTL and **USDZ**
+//! (for AR on Apple devices).
 //!
 //! These are for looking at, rendering and printing a product, not for
 //! making it: a cylinder is facets, so nothing here unfolds or cuts. STEP
@@ -11,6 +12,7 @@
 //!   scales by 0.001 and turns Z up into Y up.
 //! - STL: millimetres, Z up, every part placed and merged.
 //! - OBJ: millimetres, Y up, one object per part.
+//! - USDZ: metres, Y up, the same root transform and tree as GLB.
 //!
 //! A solid without a `mesh` (an exact B-rep) is skipped with a reason, and
 //! so are the parts that use it: the app sends the kernel's triangles.
@@ -20,6 +22,7 @@ pub mod obj;
 pub mod stl;
 #[cfg(test)]
 mod tests;
+pub mod usdz;
 
 use std::collections::HashMap;
 
@@ -33,9 +36,10 @@ pub enum Format {
     Glb,
     Stl,
     Obj,
+    Usdz,
 }
 
-/// `{ "format": "glb" | "stl" | "obj", "name": "…", "lang": "nl" }`.
+/// `{ "format": "glb" | "stl" | "obj" | "usdz", "name": "…", "lang": "nl" }`.
 #[derive(Clone, Debug, Deserialize)]
 pub struct Options {
     pub format: Format,
@@ -162,7 +166,7 @@ impl ScenePart {
     }
 }
 
-/// Everything the three writers read, checked once.
+/// Everything the writers read, checked once.
 #[derive(Clone, Debug, Default)]
 pub struct Scene {
     pub meshes: Vec<SceneMesh>,
@@ -406,6 +410,11 @@ pub fn write_mesh(view: &View, options: &Options) -> Result<MeshOut, String> {
                 },
             ]
         }
+        Format::Usdz => vec![MeshFile {
+            name: format!("{}.usdz", options.name),
+            mime: "model/vnd.usdz+zip",
+            data: usdz::write_usdz(&scene, &options.name)?,
+        }],
     };
     Ok(MeshOut {
         files,

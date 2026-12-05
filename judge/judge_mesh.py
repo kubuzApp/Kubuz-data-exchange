@@ -1,6 +1,6 @@
-"""Judge GLB, STL and OBJ files against the view they were written from.
+"""Judge GLB, STL, OBJ and USDZ files against the view they were written from.
 
-    pip install trimesh==4.6.8 numpy networkx==3.4.2
+    pip install trimesh==4.6.8 numpy networkx==3.4.2 usd-core==26.11
     npm install gltf-validator@2.0.0-dev.3.10   # optional, --gltf-validator
     python -I judge/judge_mesh.py --views fixtures [--gltf-validator node_modules] out/mesh/*
 
@@ -14,6 +14,17 @@ file the judge checks, with trimesh as the reader:
 - GLB and OBJ have one node or object per part, named as the part;
 - GLB and OBJ carry one material per colour, metalness and roughness;
 - with `--gltf-validator`, the Khronos glTF validator reports no error.
+
+A USDZ is read with Pixar's own USD library (usd-core) and checked the same
+way, plus the rules of the package and of AR Quick Look:
+
+- the zip is stored, not compressed, every file's data starts on a multiple
+  of 64 bytes, and its first file is the scene;
+- the stage is metres and Y up with a default prim;
+- one mesh per part under its own transform, named as the part in
+  `customData`, triangles only, bound to a UsdPreviewSurface material;
+- no instances, references or payloads: every part owns its mesh;
+- USD's own validators report no error.
 """
 
 import argparse
@@ -161,6 +172,93 @@ def judge_obj(path, view, want, errors):
     check_bounds(errors, bounds(np.vstack(points)), bounds(np.vstack([v for _, v, _ in want])))
 
 
+def judge_usdz(path, view, want, errors):
+    import struct
+    import zipfile
+
+    from pxr import Usd, UsdGeom, UsdShade
+
+    data = pathlib.Path(path).read_bytes()
+    with zipfile.ZipFile(path) as z:
+        infos = z.infolist()
+        if not infos or not infos[0].filename.endswith((".usda", ".usdc", ".usd")):
+            errors.append("first file of the zip is not a USD layer")
+        for info in infos:
+            if info.compress_type != zipfile.ZIP_STORED:
+                errors.append(f"{info.filename}: compressed")
+            name_len, extra_len = struct.unpack("<HH", data[info.header_offset + 26:info.header_offset + 30])
+            start = info.header_offset + 30 + name_len + extra_len
+            if start % 64:
+                errors.append(f"{info.filename}: data starts at {start}, not a multiple of 64")
+        if z.testzip() is not None:
+            errors.append("zip has a bad checksum")
+
+    stage = Usd.Stage.Open(str(path))
+    if UsdGeom.GetStageMetersPerUnit(stage) != 1.0:
+        errors.append(f"metersPerUnit {UsdGeom.GetStageMetersPerUnit(stage)} != 1")
+    if UsdGeom.GetStageUpAxis(stage) != UsdGeom.Tokens.y:
+        errors.append(f"upAxis {UsdGeom.GetStageUpAxis(stage)} != Y")
+    if not stage.GetDefaultPrim():
+        errors.append("no default prim")
+
+    to_mm = np.diag([1000.0, 1000.0, 1000.0, 1.0]) @ Y_UP_TO_Z_UP
+    cache = UsdGeom.XformCache()
+    points, names, materials = [], [], set()
+    for prim in stage.Traverse():
+        if prim.IsInstance() or prim.HasAuthoredReferences() or prim.HasAuthoredPayloads():
+            errors.append(f"{prim.GetPath()}: instance, reference or payload")
+        if not prim.IsA(UsdGeom.Mesh):
+            continue
+        part = prim.GetParent()
+        name = (part.GetCustomData() or {}).get("name", part.GetName())
+        names.append(name)
+        mesh = UsdGeom.Mesh(prim)
+        counts = np.array(mesh.GetFaceVertexCountsAttr().Get())
+        if (counts != 3).any():
+            errors.append(f"{name}: not only triangles")
+            continue
+        # USD writes a point as a row: world = point × matrix.
+        matrix = np.array(cache.GetLocalToWorldTransform(prim)).T
+        v = trimesh.transform_points(np.array(mesh.GetPointsAttr().Get(), dtype=float), to_mm @ matrix)
+        faces = np.array(mesh.GetFaceVertexIndicesAttr().Get()).reshape(-1, 3)
+        points.append(v)
+        normals = mesh.GetNormalsAttr().Get()
+        if normals is not None and len(normals) != len(v):
+            errors.append(f"{name}: {len(normals)} normals for {len(v)} points")
+        extent = mesh.GetExtentAttr().Get()
+        local = np.array(mesh.GetPointsAttr().Get(), dtype=float)
+        if extent is None or np.abs(np.array(extent) - bounds(local)).max() > 1e-3:
+            errors.append(f"{name}: extent is not the box of its points")
+        closed = next((c for n, _, c in want if name == n), True)
+        check_body(errors, name, trimesh.Trimesh(v, faces, process=True), closed)
+        bound = UsdShade.MaterialBindingAPI(prim).ComputeBoundMaterial()[0]
+        if not bound:
+            errors.append(f"{name}: no material")
+            continue
+        materials.add(str(bound.GetPath()))
+        shader = bound.ComputeSurfaceSource()[0]
+        if not shader or shader.GetIdAttr().Get() != "UsdPreviewSurface":
+            errors.append(f"{name}: material is not a UsdPreviewSurface")
+    if not points:
+        errors.append("no mesh")
+        return
+    check_bounds(errors, bounds(np.vstack(points)), bounds(np.vstack([v for _, v, _ in want])))
+    if sorted(names) != sorted(n for n, _, _ in want):
+        errors.append(f"parts {names} != view {[n for n, _, _ in want]}")
+    if len(materials) != looks(view):
+        errors.append(f"{len(materials)} materials, view has {looks(view)} looks")
+
+    try:
+        from pxr import UsdValidation
+    except ImportError:
+        return
+    registry = UsdValidation.ValidationRegistry()
+    context = UsdValidation.ValidationContext(registry.GetOrLoadAllValidators())
+    for e in context.Validate(stage):
+        if e.GetType() == UsdValidation.ValidationErrorType.Error:
+            errors.append(f"USD validator {e.GetName()}: {e.GetMessage()}")
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--views", required=True)
@@ -170,7 +268,7 @@ def main():
     failed = judged = 0
     for f in args.files:
         path = pathlib.Path(f)
-        if path.suffix not in (".glb", ".stl", ".obj"):
+        if path.suffix not in (".glb", ".stl", ".obj", ".usdz"):
             continue
         judged += 1
         view_file = pathlib.Path(args.views) / f"{path.stem}.view.json"
@@ -183,6 +281,8 @@ def main():
                 judge_glb(path, view, want, errors, args.gltf_validator)
             elif path.suffix == ".stl":
                 judge_stl(path, view, want, errors)
+            elif path.suffix == ".usdz":
+                judge_usdz(path, view, want, errors)
             else:
                 judge_obj(path, view, want, errors)
         except Exception as e:  # noqa: BLE001 - a crash is a failure
