@@ -1,4 +1,4 @@
-//! `cargo run --example view2mesh -- view.json glb|stl|obj|usdz out-dir [name] [lang]`
+//! `cargo run --example view2mesh -- view.json glb|stl|obj|usdz out-dir [name] [lang] [floor|wall]`
 //!
 //! Writes `<name>.glb`, `<name>.stl`, `<name>.usdz`, or `<name>.obj` + `<name>.mtl` into
 //! `out-dir`. The view's solids must be triangle meshes.
@@ -6,7 +6,7 @@
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     if args.len() < 3 {
-        eprintln!("usage: view2mesh view.json glb|stl|obj|usdz out-dir [name] [lang]");
+        eprintln!("usage: view2mesh view.json glb|stl|obj|usdz out-dir [name] [lang] [floor|wall]");
         std::process::exit(2);
     }
     let json = std::fs::read_to_string(&args[0]).expect("read view");
@@ -20,7 +20,10 @@ fn main() {
     let lang = args.get(4).cloned().unwrap_or_else(|| "nl".into());
     let v: serde_json::Value = serde_json::from_str(&json).expect("json");
     let view = v.get("view").cloned().unwrap_or(v);
-    let options = serde_json::json!({ "format": args[1], "name": name, "lang": lang });
+    let mut options = serde_json::json!({ "format": args[1], "name": name, "lang": lang });
+    if let Some(anchoring) = args.get(5) {
+        options["anchoring"] = serde_json::json!(anchoring);
+    }
     match kubuz_data_exchange::write_mesh_json(&view.to_string(), &options.to_string()) {
         Ok(out) => {
             std::fs::create_dir_all(&args[2]).expect("out dir");

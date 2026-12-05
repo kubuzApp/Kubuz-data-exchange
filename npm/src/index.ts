@@ -349,6 +349,12 @@ export type MeshOptions = {
   name?: string;
   /** The language of the part and group names: `nl` (default), `en`, `fr`. */
   lang?: string;
+  /**
+   * USDZ only: where AR Quick Look puts the product, on the floor or against
+   * a wall. Left out, the file has no anchor. The model is not moved or
+   * turned for it.
+   */
+  anchoring?: "floor" | "wall";
 };
 
 /** One written file; `data` is base64. OBJ gives two: the `.obj` and its `.mtl`. */
@@ -481,7 +487,8 @@ function base64ToBytes(b64: string): Uint8Array {
  * rendering and 3D printing, not for production. GLB is metres and Y up
  * (its root node scales the millimetre meshes), one node per part under a
  * node per group, equal parts share a mesh, one PBR material per `color`,
- * `metalness` and `roughness` of the parts. STL is one merged body in
+ * `metalness`, `roughness` and `opacity` (under 1 is seen through, as glass)
+ * of the parts. STL is one merged body in
  * millimetres, Z up. OBJ is millimetres, Y up, one object per part, with an
  * MTL. USDZ is metres and Y up with the same tree as GLB and every part its
  * own mesh, for AR Quick Look on an iPhone or iPad. An exact solid has no triangles and is listed under `skipped`, with

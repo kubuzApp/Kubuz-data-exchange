@@ -13,8 +13,12 @@
 //! - Every part has its own mesh, also parts that are equal: no instances and
 //!   no references, so each one can be animated or edited on its own. A part
 //!   that is a mirror image or a scale gets its mesh baked, as in GLB.
-//! - One `UsdPreviewSurface` material per colour, metalness and roughness.
-//!   No textures.
+//! - One `UsdPreviewSurface` material per colour, metalness, roughness and
+//!   opacity (glass). No textures.
+//! - With `anchoring`, the root says where AR Quick Look puts the product:
+//!   on a horizontal plane (floor) or a vertical one (wall), as Apple's
+//!   `Preliminary_AnchoringAPI`. The writer does not move or turn the
+//!   model for it: the app hands the product over standing where it should.
 //! - Prim names are ASCII identifiers, unique among their siblings; the name
 //!   as the app shows it is in `customData { name, partId, material?,
 //!   thickness?, group? }`.
@@ -26,7 +30,7 @@
 use std::collections::{HashMap, HashSet};
 use std::fmt::Write;
 
-use super::{unit, Scene, SceneMesh, ScenePart};
+use super::{unit, Anchoring, Scene, SceneMesh, ScenePart};
 use crate::view::P3;
 
 /// The scene's name inside the zip.
@@ -275,7 +279,7 @@ fn write_part(
 }
 
 /// The scene as USD text.
-pub fn write_usda(scene: &Scene, name: &str) -> String {
+pub fn write_usda(scene: &Scene, name: &str, anchoring: Option<Anchoring>) -> String {
     let root = identifier(name, "Model");
     let mut out = String::new();
     out.push_str("#usda 1.0\n(\n");
@@ -294,8 +298,28 @@ pub fn write_usda(scene: &Scene, name: &str) -> String {
     let _ = writeln!(out, "        string name = {}", quoted(name));
     let _ = writeln!(out, "    }}");
     let _ = writeln!(out, "    kind = \"component\"");
+    if anchoring.is_some() {
+        let _ = writeln!(
+            out,
+            "    prepend apiSchemas = [\"Preliminary_AnchoringAPI\"]"
+        );
+    }
     let _ = writeln!(out, ")");
     let _ = writeln!(out, "{{");
+    if let Some(anchoring) = anchoring {
+        let alignment = match anchoring {
+            Anchoring::Floor => "horizontal",
+            Anchoring::Wall => "vertical",
+        };
+        let _ = writeln!(
+            out,
+            "    uniform token preliminary:anchoring:type = \"plane\""
+        );
+        let _ = writeln!(
+            out,
+            "    uniform token preliminary:planeAnchoring:alignment = \"{alignment}\""
+        );
+    }
     write_xform_op(&mut out, "    ", ROOT);
     out.push('\n');
 
@@ -343,6 +367,13 @@ pub fn write_usda(scene: &Scene, name: &str) -> String {
             "                float inputs:roughness = {}",
             number(m.roughness, 6)
         );
+        if m.opacity < 1.0 {
+            let _ = writeln!(
+                out,
+                "                float inputs:opacity = {}",
+                number(m.opacity, 6)
+            );
+        }
         let _ = writeln!(out, "                token outputs:surface");
         let _ = writeln!(out, "            }}");
         let _ = writeln!(out, "        }}");
@@ -517,7 +548,11 @@ pub fn stored_zip(files: &[(&str, &[u8])]) -> Result<Vec<u8>, String> {
     Ok(out)
 }
 
-pub fn write_usdz(scene: &Scene, name: &str) -> Result<Vec<u8>, String> {
-    let layer = write_usda(scene, name);
+pub fn write_usdz(
+    scene: &Scene,
+    name: &str,
+    anchoring: Option<Anchoring>,
+) -> Result<Vec<u8>, String> {
+    let layer = write_usda(scene, name, anchoring);
     stored_zip(&[(LAYER, layer.as_bytes())])
 }

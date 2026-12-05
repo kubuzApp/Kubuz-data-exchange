@@ -71,6 +71,7 @@ pub fn write_step(view: &View, name: &str) -> Result<String, String> {
                 color: None,
                 metalness: None,
                 roughness: None,
+                opacity: None,
                 position: [0.0; 3],
                 rotation: [0.0; 3],
                 matrix: None,

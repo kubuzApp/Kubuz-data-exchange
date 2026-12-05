@@ -39,7 +39,8 @@ pub enum Format {
     Usdz,
 }
 
-/// `{ "format": "glb" | "stl" | "obj" | "usdz", "name": "…", "lang": "nl" }`.
+/// `{ "format": "glb" | "stl" | "obj" | "usdz", "name": "…", "lang": "nl",
+/// "anchoring": "floor" | "wall" }`.
 #[derive(Clone, Debug, Deserialize)]
 pub struct Options {
     pub format: Format,
@@ -49,6 +50,18 @@ pub struct Options {
     /// The language of the part and group names (`nl`, `en`, `fr`).
     #[serde(default = "default_lang")]
     pub lang: String,
+    /// USDZ only: where AR puts the product, on the floor or against a
+    /// wall. Missing leaves the file without an anchor.
+    #[serde(default)]
+    pub anchoring: Option<Anchoring>,
+}
+
+/// The real surface an AR viewer looks for before it shows the product.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Anchoring {
+    Floor,
+    Wall,
 }
 
 fn default_name() -> String {
@@ -109,6 +122,8 @@ pub struct SceneMaterial {
     pub rgb: [f64; 3],
     pub metalness: f64,
     pub roughness: f64,
+    /// 1 is opaque, lower is seen through (glass).
+    pub opacity: f64,
 }
 
 /// A part ready to write: which mesh, which look, where.
@@ -142,6 +157,7 @@ impl ScenePart {
             color: None,
             metalness: None,
             roughness: None,
+            opacity: None,
             position: [0.0; 3],
             rotation: [0.0; 3],
             matrix: Some(self.matrix),
@@ -214,6 +230,7 @@ impl Scene {
                     color: None,
                     metalness: None,
                     roughness: None,
+                    opacity: None,
                     position: [0.0; 3],
                     rotation: [0.0; 3],
                     matrix: None,
@@ -287,6 +304,7 @@ impl Scene {
             rgb: part.rgb()?.unwrap_or(DEFAULT_RGB),
             metalness: unit_range(part.metalness, DEFAULT_METALNESS, "metalness")?,
             roughness: unit_range(part.roughness, DEFAULT_ROUGHNESS, "roughness")?,
+            opacity: unit_range(part.opacity, 1.0, "opacity")?,
         };
         if let Some(i) = self.materials.iter().position(|m| *m == look) {
             return Ok(i);
@@ -413,7 +431,7 @@ pub fn write_mesh(view: &View, options: &Options) -> Result<MeshOut, String> {
         Format::Usdz => vec![MeshFile {
             name: format!("{}.usdz", options.name),
             mime: "model/vnd.usdz+zip",
-            data: usdz::write_usdz(&scene, &options.name)?,
+            data: usdz::write_usdz(&scene, &options.name, options.anchoring)?,
         }],
     };
     Ok(MeshOut {

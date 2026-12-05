@@ -250,6 +250,10 @@ pub struct Part {
     /// PBR roughness in 0..1, as `metalness`.
     #[serde(default)]
     pub roughness: Option<f64>,
+    /// How much of the part is seen, 0..1: glass is about 0.3. Missing is
+    /// 1, opaque. Only the GLB, OBJ and USDZ writers read it.
+    #[serde(default)]
+    pub opacity: Option<f64>,
     #[serde(default)]
     pub position: P3,
     /// Degrees, R = Rx · Ry · Rz. Used only when `matrix` is missing.

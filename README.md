@@ -383,7 +383,7 @@ In Rust: `kubuz_data_exchange::write_drawings_json(&view_json, &meta_json)`.
 
 ## Mesh files: GLB, STL, OBJ, USDZ
 
-`exportMesh(view, { format, name, lang })` writes a 3D model to look at,
+`exportMesh(view, { format, name, lang, anchoring })` writes a 3D model to look at,
 render or print, from the same view the STEP writer reads, but from triangles:
 a part's solid must be `mesh` (the kernel's viewer triangles, or a bought
 part's). A B-rep solid has no triangles and is left out under `skipped`.
@@ -396,7 +396,11 @@ part's). A B-rep solid has no triangles and is left out under `skipped`.
 | `usdz` (USD text in a stored zip) | metres, Y up (one root `Xform`: scale 0.001 and Z up to Y up) | the same tree as GLB: an `Xform` per part with its own `Mesh`, an `Xform` per group of two or more parts; no instances or references, also for equal parts; `customData: {name, partId, material, thickness}` | `UsdPreviewSurface` per colour, metalness and roughness |
 
 A part's `metalness` and `roughness` (0 to 1) default to brushed steel
-(1.0, 0.45), its colour to light grey. The answer is
+(1.0, 0.45), its colour to light grey. A part's `opacity` (0 to 1, default 1)
+makes it seen through, as glass at about 0.3: GLB writes it as the alpha of
+`baseColorFactor` with `alphaMode: BLEND`, USDZ as `inputs:opacity`, OBJ as
+`d`; STL has no materials. Parts that differ only in opacity get their own
+material. The answer is
 `{ ok, files: [{ name, mime, data (base64) }], skipped }`; a name with `/` or
 `\` is refused.
 
@@ -408,13 +412,20 @@ in `customData`. The zip is stored, not compressed, with every file on a
 multiple of 64 bytes and a fixed date, so equal input gives equal bytes. A
 USDZ is about one and a half times the size of the GLB.
 
+`anchoring: "floor"` or `"wall"` (USDZ only, other formats ignore it) writes
+Apple's `Preliminary_AnchoringAPI` on the root: a plane anchor, `horizontal`
+for a floor and `vertical` for a wall, so AR Quick Look looks for that surface
+before it shows the product. Without the option the file has no anchor. The
+writer does not move or turn the model: the app hands the product over where
+it should stand (origin where it touches the floor or the wall).
+
 The kernel's viewer triangles are not welded at the bend seams (T-junctions),
 so a folded part is not a closed shell: a slicer repairs that for printing.
 
 From the command line:
 
 ```
-cargo run --example view2mesh -- mesh_washers.view.json glb out/ [name] [lang]
+cargo run --example view2mesh -- mesh_washers.view.json glb out/ [name] [lang] [floor|wall]
 ```
 
 In Rust: `kubuz_data_exchange::write_mesh_json(&view_json, &options_json)`.
@@ -431,7 +442,7 @@ python -I judge/judge_mesh.py --views fixtures --gltf-validator node_modules out
 
 `kernelmesh_multi_plate` and `kernelmesh_balustrade` are real captures of the
 CPQ's kernel triangles; CI writes and judges all four formats for them and
-for `mesh_*`.
+for `mesh_*`. `mesh_glass` has a part with `opacity` and is also written as a USDZ anchored to a wall.
 
 ## The view
 
