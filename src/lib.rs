@@ -73,8 +73,9 @@ mod wasm {
         v.to_string()
     }
 
-    /// GLB, STL or OBJ from a view of triangle-mesh solids and the options'
-    /// JSON (`{ "format": "glb" | "stl" | "obj", "name", "lang" }`). Returns
+    /// GLB, STL, OBJ or USDZ from a view of triangle-mesh solids and the
+    /// options' JSON (`{ "format": "glb" | "stl" | "obj" | "usdz", "name",
+    /// "lang" }`). Returns
     /// JSON: `{ "ok": true, "files": [{ "name", "mime", "data": "<base64>" }],
     /// "skipped": [{ "id", "message" }] }` or `{ "ok": false, "error" }`.
     #[wasm_bindgen(js_name = exportMesh)]

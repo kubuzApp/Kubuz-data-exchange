@@ -55,6 +55,12 @@ if (!glb.ok || glb.files[0].name !== "washers.glb" || glbBytes.subarray(0, 4).to
   console.error(`unexpected glb result: ${JSON.stringify(glb).slice(0, 200)}`);
   process.exit(1);
 }
+const usdz = JSON.parse(exportMesh(washers, JSON.stringify({ format: "usdz", name: "washers" })));
+const usdzBytes = usdz.ok ? Buffer.from(usdz.files[0].data, "base64") : Buffer.alloc(0);
+if (!usdz.ok || usdz.files[0].name !== "washers.usdz" || usdzBytes.subarray(0, 2).toString() !== "PK" || usdzBytes.subarray(64, 73).toString() !== "#usda 1.0") {
+  console.error(`unexpected usdz result: ${JSON.stringify(usdz).slice(0, 200)}`);
+  process.exit(1);
+}
 const obj = JSON.parse(exportMesh(washers, JSON.stringify({ format: "obj", name: "washers" })));
 if (!obj.ok || obj.files.map((f) => f.name).join(",") !== "washers.obj,washers.mtl") {
   console.error(`unexpected obj result: ${JSON.stringify(obj).slice(0, 200)}`);

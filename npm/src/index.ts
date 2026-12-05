@@ -340,12 +340,12 @@ export type DrawingsResult =
     }
   | { ok: false; error: string };
 
-/** The mesh file formats: glTF 2.0 binary, binary STL, Wavefront OBJ with its MTL. */
-export type MeshFormat = "glb" | "stl" | "obj";
+/** The mesh file formats: glTF 2.0 binary, binary STL, Wavefront OBJ with its MTL, USDZ (AR on Apple devices). */
+export type MeshFormat = "glb" | "stl" | "obj" | "usdz";
 
 export type MeshOptions = {
   format: MeshFormat;
-  /** The file name without extension, and the GLB root node's name. Default "model". */
+  /** The file name without extension, and the name of the GLB's and USDZ's root. Default "model". */
   name?: string;
   /** The language of the part and group names: `nl` (default), `en`, `fr`. */
   lang?: string;
@@ -476,14 +476,15 @@ function base64ToBytes(b64: string): Uint8Array {
 }
 
 /**
- * Write GLB, STL or OBJ from a view whose solids are closed triangle meshes
+ * Write GLB, STL, OBJ or USDZ from a view whose solids are closed triangle meshes
  * (`{ id, mesh: { vertices, triangles, normals? } }`), for looking at,
  * rendering and 3D printing, not for production. GLB is metres and Y up
  * (its root node scales the millimetre meshes), one node per part under a
  * node per group, equal parts share a mesh, one PBR material per `color`,
  * `metalness` and `roughness` of the parts. STL is one merged body in
  * millimetres, Z up. OBJ is millimetres, Y up, one object per part, with an
- * MTL. An exact solid has no triangles and is listed under `skipped`, with
+ * MTL. USDZ is metres and Y up with the same tree as GLB and every part its
+ * own mesh, for AR Quick Look on an iPhone or iPad. An exact solid has no triangles and is listed under `skipped`, with
  * the parts that use it.
  */
 export async function exportMesh(

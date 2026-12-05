@@ -260,3 +260,105 @@ fn json_result_carries_base64_files() {
         .unwrap()
         .starts_with("Z2xURg"));
 }
+
+/// The one file of a stored zip: its name and its bytes.
+fn usdz_layer(data: &[u8]) -> (String, String) {
+    assert_eq!(&data[0..4], b"PK\x03\x04");
+    assert_eq!(u16::from_le_bytes(data[8..10].try_into().unwrap()), 0);
+    let size = u32::from_le_bytes(data[18..22].try_into().unwrap()) as usize;
+    let name_len = u16::from_le_bytes(data[26..28].try_into().unwrap()) as usize;
+    let extra_len = u16::from_le_bytes(data[28..30].try_into().unwrap()) as usize;
+    let start = 30 + name_len + extra_len;
+    assert_eq!(start % 64, 0);
+    let name = String::from_utf8(data[30..30 + name_len].to_vec()).unwrap();
+    let text = String::from_utf8(data[start..start + size].to_vec()).unwrap();
+    assert_eq!(&data[start + size..start + size + 4], b"PK\x01\x02");
+    assert_eq!(&data[data.len() - 22..data.len() - 18], b"PK\x05\x06");
+    (name, text)
+}
+
+#[test]
+fn usdz_is_a_stored_zip_with_a_metre_y_up_scene() {
+    let out = run(&three_cubes(), "usdz");
+    assert_eq!(out.files.len(), 1);
+    assert_eq!(out.files[0].name, "cubes.usdz");
+    assert_eq!(out.files[0].mime, "model/vnd.usdz+zip");
+    let (name, text) = usdz_layer(&out.files[0].data);
+    assert_eq!(name, "model.usda");
+    assert!(text.starts_with("#usda 1.0\n"));
+    assert!(text.contains("defaultPrim = \"cubes\""));
+    assert!(text.contains("metersPerUnit = 1\n"));
+    assert!(text.contains("upAxis = \"Y\""));
+    assert!(text.contains(
+        "matrix4d xformOp:transform = ( (0.001, 0, 0, 0), (0, 0, -0.001, 0), (0, 0.001, 0, 0), (0, 0, 0, 1) )"
+    ));
+    // CRC-32 of the layer, as every zip reader checks it.
+    let crc = u32::from_le_bytes(out.files[0].data[14..18].try_into().unwrap());
+    let mut want = 0xFFFF_FFFFu32;
+    for b in text.bytes() {
+        want ^= u32::from(b);
+        for _ in 0..8 {
+            want = if want & 1 == 1 {
+                0xEDB8_8320 ^ (want >> 1)
+            } else {
+                want >> 1
+            };
+        }
+    }
+    assert_eq!(crc, !want);
+}
+
+#[test]
+fn usdz_keeps_the_tree_and_gives_every_part_its_own_mesh() {
+    let out = run(&three_cubes(), "usdz");
+    let (_, text) = usdz_layer(&out.files[0].data);
+    // The group of two is a transform with its two parts; the group of one
+    // is the part itself.
+    let frame = text.find("def Xform \"Frame\"").expect("group");
+    let left = text.find("def Xform \"Kubus_links\"").expect("named part");
+    let b = text.find("def Xform \"b\"").expect("part b");
+    let c = text.find("def Xform \"c\"").expect("part c");
+    assert!(frame < left && left < b && b < c);
+    assert!(text.contains("string name = \"Kubus links\""));
+    assert!(text.contains("string group = \"frame\""));
+    assert!(!text.contains("def Xform \"alone\""));
+    assert!(text.contains("string material = \"RVS 304\""));
+    // Equal parts do not share: three parts, three meshes, nothing
+    // instanced or referenced.
+    assert_eq!(text.matches("def Mesh \"Geometry\"").count(), 3);
+    assert!(!text.contains("instanceable"));
+    assert!(!text.contains("references"));
+    // Two looks, each bound.
+    assert_eq!(text.matches("def Material ").count(), 2);
+    assert_eq!(
+        text.matches("rel material:binding = </cubes/Materials/m1>")
+            .count(),
+        2
+    );
+    assert_eq!(
+        text.matches("rel material:binding = </cubes/Materials/m2>")
+            .count(),
+        1
+    );
+    assert!(text.contains("float inputs:roughness = 0.4\n"));
+    // Part b stands 100 mm along x.
+    assert!(text.contains("(100, 0, 0, 1) )"));
+}
+
+#[test]
+fn usdz_mirrored_mesh_is_baked_and_names_stay_unique() {
+    let mut v = three_cubes();
+    v["parts"][1]["name"] = json!({ "nl": "Kubus-links" });
+    v["parts"][2]["name"] = json!({ "nl": "1 é" });
+    let out = run(&v, "usdz");
+    let (_, text) = usdz_layer(&out.files[0].data);
+    assert!(text.contains("def Xform \"Kubus_links\""));
+    assert!(text.contains("def Xform \"Kubus_links_2\""));
+    assert!(text.contains("def Xform \"_1\""));
+    assert!(text.contains("string name = \"1 é\""));
+    // The mirrored cube has no mirror in its transform: only its place.
+    assert!(text.contains("( (1, 0, 0, 0), (0, 1, 0, 0), (0, 0, 1, 0), (0, 100, 0, 1) )"));
+    assert!(!text.contains("(-1, 0, 0, 0)"));
+    // Equal input, equal bytes.
+    assert_eq!(out.files[0].data, run(&v, "usdz").files[0].data);
+}
