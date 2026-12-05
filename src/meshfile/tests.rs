@@ -362,3 +362,72 @@ fn usdz_mirrored_mesh_is_baked_and_names_stay_unique() {
     // Equal input, equal bytes.
     assert_eq!(out.files[0].data, run(&v, "usdz").files[0].data);
 }
+
+#[test]
+fn opacity_is_written_in_glb_usdz_and_obj() {
+    let mut v = three_cubes();
+    v["parts"][2]["opacity"] = json!(0.3);
+    let (doc, _) = glb_json(&run(&v, "glb").files[0].data);
+    let glass: Vec<&Value> = doc["materials"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|m| m["alphaMode"] == "BLEND")
+        .collect();
+    assert_eq!(glass.len(), 1);
+    assert_eq!(glass[0]["pbrMetallicRoughness"]["baseColorFactor"][3], 0.3);
+    let opaque = doc["materials"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|m| m.get("alphaMode").is_none())
+        .unwrap();
+    assert_eq!(opaque["pbrMetallicRoughness"]["baseColorFactor"][3], 1.0);
+
+    let (_, text) = usdz_layer(&run(&v, "usdz").files[0].data);
+    assert_eq!(text.matches("float inputs:opacity = 0.3\n").count(), 1);
+
+    let obj = run(&v, "obj");
+    let mtl = String::from_utf8(obj.files[1].data.clone()).unwrap();
+    assert_eq!(mtl.matches("\nd 0.3\n").count(), 1);
+    assert_eq!(mtl.matches("\nd 1\n").count(), 1);
+
+    // The same look with another opacity is another material.
+    v["parts"][1]["opacity"] = json!(0.5);
+    let (doc, _) = glb_json(&run(&v, "glb").files[0].data);
+    assert_eq!(doc["materials"].as_array().unwrap().len(), 3);
+
+    v["parts"][1]["opacity"] = json!(1.5);
+    let options = json!({ "format": "glb", "name": "cubes" });
+    let e = write_mesh_json(&v.to_string(), &options.to_string()).unwrap_err();
+    assert!(e.contains("opacity"), "{e}");
+}
+
+#[test]
+fn usdz_anchoring_says_floor_or_wall_and_is_left_out_without_it() {
+    let view = three_cubes().to_string();
+    let layer = |anchoring: Option<&str>| {
+        let mut options = json!({ "format": "usdz", "name": "cubes" });
+        if let Some(a) = anchoring {
+            options["anchoring"] = json!(a);
+        }
+        let out = write_mesh_json(&view, &options.to_string()).expect("written");
+        usdz_layer(&out.files[0].data).1
+    };
+    let none = layer(None);
+    assert!(!none.contains("preliminary:"));
+    assert!(!none.contains("Preliminary_AnchoringAPI"));
+    let floor = layer(Some("floor"));
+    assert!(floor.contains("prepend apiSchemas = [\"Preliminary_AnchoringAPI\"]"));
+    assert!(floor.contains("uniform token preliminary:anchoring:type = \"plane\""));
+    assert!(floor.contains("uniform token preliminary:planeAnchoring:alignment = \"horizontal\""));
+    let wall = layer(Some("wall"));
+    assert!(wall.contains("uniform token preliminary:planeAnchoring:alignment = \"vertical\""));
+    // The anchor does not move the model.
+    assert_eq!(floor.replace("horizontal", "vertical"), wall);
+    let bad = json!({ "format": "usdz", "name": "cubes", "anchoring": "ceiling" });
+    assert!(write_mesh_json(&view, &bad.to_string()).is_err());
+    // Other formats take the option and ignore it.
+    let glb = json!({ "format": "glb", "name": "cubes", "anchoring": "wall" });
+    assert!(write_mesh_json(&view, &glb.to_string()).is_ok());
+}

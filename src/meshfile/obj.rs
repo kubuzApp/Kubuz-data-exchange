@@ -101,7 +101,7 @@ pub fn write_obj(scene: &Scene, name: &str) -> (String, String) {
         let spec = num(0.2 + 0.6 * m.metalness);
         let _ = writeln!(mtl, "Ks {spec} {spec} {spec}");
         let _ = writeln!(mtl, "Ns {}", num(shine));
-        let _ = writeln!(mtl, "d 1");
+        let _ = writeln!(mtl, "d {}", num(m.opacity));
         let _ = writeln!(mtl, "illum 2");
         // PBR extension (Blender, three.js read it).
         let _ = writeln!(mtl, "Pm {}", num(m.metalness));

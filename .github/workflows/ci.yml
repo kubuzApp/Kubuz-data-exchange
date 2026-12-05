@@ -89,6 +89,8 @@ jobs:
           for v in fixtures/mesh_*.view.json fixtures/kernelmesh_*.view.json; do
             for f in glb stl obj usdz; do target/release/examples/view2mesh "$v" "$f" out/mesh; done
           done
+          # The glass fixture once more as a USDZ anchored to a wall.
+          target/release/examples/view2mesh fixtures/mesh_glass.view.json usdz out/mesh mesh_glass nl wall
           python -I judge/judge_mesh.py --views fixtures --gltf-validator out/gv/node_modules out/mesh/*
 
   package:

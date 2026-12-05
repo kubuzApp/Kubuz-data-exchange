@@ -9,8 +9,9 @@
 //!   are equal, so each one can be animated or edited on its own. A part
 //!   that is a mirror image or a scale gets its mesh baked, because not every
 //!   viewer turns the faces of a negative-determinant node round.
-//! - One `pbrMetallicRoughness` material per colour, metalness and
-//!   roughness. No textures, no compression.
+//! - One `pbrMetallicRoughness` material per colour, metalness, roughness
+//!   and opacity; a part seen through (glass) is `alphaMode: BLEND`. No
+//!   textures, no compression.
 
 use std::collections::HashMap;
 
@@ -177,14 +178,18 @@ pub fn write_glb(scene: &Scene, name: &str) -> Result<Vec<u8>, String> {
             } else {
                 m.name.clone()
             };
-            json!({
+            let mut material = json!({
                 "name": label,
                 "pbrMetallicRoughness": {
-                    "baseColorFactor": [m.rgb[0], m.rgb[1], m.rgb[2], 1.0],
+                    "baseColorFactor": [m.rgb[0], m.rgb[1], m.rgb[2], m.opacity],
                     "metallicFactor": m.metalness,
                     "roughnessFactor": m.roughness,
                 },
-            })
+            });
+            if m.opacity < 1.0 {
+                material["alphaMode"] = json!("BLEND");
+            }
+            material
         })
         .collect();
 

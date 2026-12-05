@@ -24,6 +24,9 @@ way, plus the rules of the package and of AR Quick Look:
 - one mesh per part under its own transform, named as the part in
   `customData`, triangles only, bound to a UsdPreviewSurface material;
 - no instances, references or payloads: every part owns its mesh;
+- a part with `opacity` under 1 has that opacity on its surface, and in GLB
+  a material with `alphaMode: BLEND` and that alpha;
+- an anchor, when the root has one, is a plane, horizontal or vertical;
 - USD's own validators report no error.
 """
 
@@ -74,7 +77,7 @@ def expected(view):
 def looks(view):
     keys = set()
     for p in view.get("parts") or []:
-        keys.add((p.get("color"), p.get("metalness"), p.get("roughness"), p.get("material", "")))
+        keys.add((p.get("color"), p.get("metalness"), p.get("roughness"), p.get("opacity"), p.get("material", "")))
     return max(len(keys), 1)
 
 
@@ -116,6 +119,13 @@ def judge_glb(path, view, want, errors, validator):
     for name, _, _ in want:
         if not any(n.get("name") == name for n in doc["nodes"]):
             errors.append(f"no node named {name!r}")
+    want_alpha = sorted(p["opacity"] for p in view.get("parts") or [] if p.get("opacity", 1) < 1)
+    got_alpha = sorted(
+        m["pbrMetallicRoughness"]["baseColorFactor"][3]
+        for m in doc.get("materials", []) if m.get("alphaMode") == "BLEND"
+    )
+    if len(set(want_alpha)) != len(got_alpha) or any(abs(a - b) > 1e-6 for a, b in zip(sorted(set(want_alpha)), got_alpha)):
+        errors.append(f"see-through materials {got_alpha} != view opacities {want_alpha}")
     if len(doc.get("materials", [])) != looks(view):
         errors.append(f"{len(doc.get('materials', []))} materials, view has {looks(view)} looks")
     if validator:
@@ -202,6 +212,17 @@ def judge_usdz(path, view, want, errors):
         errors.append("no default prim")
 
     to_mm = np.diag([1000.0, 1000.0, 1000.0, 1.0]) @ Y_UP_TO_Z_UP
+    root = stage.GetDefaultPrim()
+    anchor = root.GetAttribute("preliminary:anchoring:type").Get() if root else None
+    if anchor is not None:
+        alignment = root.GetAttribute("preliminary:planeAnchoring:alignment").Get()
+        if anchor != "plane" or alignment not in ("horizontal", "vertical"):
+            errors.append(f"anchor {anchor!r} {alignment!r} is not a horizontal or vertical plane")
+        if "Preliminary_AnchoringAPI" not in root.GetMetadata("apiSchemas").GetAddedOrExplicitItems():
+            errors.append("anchor without Preliminary_AnchoringAPI on the root")
+    opacities = {
+        (p.get("name") or {}).get("nl") or p["id"]: p.get("opacity", 1.0) for p in view.get("parts") or []
+    }
     cache = UsdGeom.XformCache()
     points, names, materials = [], [], set()
     for prim in stage.Traverse():
@@ -239,6 +260,11 @@ def judge_usdz(path, view, want, errors):
         shader = bound.ComputeSurfaceSource()[0]
         if not shader or shader.GetIdAttr().Get() != "UsdPreviewSurface":
             errors.append(f"{name}: material is not a UsdPreviewSurface")
+            continue
+        opacity = shader.GetInput("opacity")
+        got = opacity.Get() if opacity else 1.0
+        if abs(got - opacities.get(name, 1.0)) > 1e-6:
+            errors.append(f"{name}: opacity {got} != view {opacities.get(name, 1.0)}")
     if not points:
         errors.append("no mesh")
         return
