@@ -73,3 +73,58 @@ fn a_mirrored_folded_part_is_in_the_approval_picture() {
     );
     assert!(out.assembly.is_some() || out.arrangement.is_some());
 }
+
+/// Every content stream of the PDF, inflated, as one string.
+fn contents(pdf: &[u8]) -> String {
+    let mut out = String::new();
+    let mut at = 0;
+    while let Some(start) = find(&pdf[at..], b"stream\n").map(|i| at + i + 7) {
+        let Some(end) = find(&pdf[start..], b"endstream").map(|i| start + i) else {
+            break;
+        };
+        if let Ok(data) =
+            miniz_oxide::inflate::decompress_to_vec_zlib(pdf[start..end].trim_ascii_end())
+        {
+            out.push_str(&String::from_utf8_lossy(&data));
+        }
+        at = end + b"endstream".len();
+    }
+    out
+}
+
+fn find(hay: &[u8], needle: &[u8]) -> Option<usize> {
+    hay.windows(needle.len()).position(|w| w == needle)
+}
+
+#[test]
+fn the_customer_parts_list_names_a_mirrored_folded_part() {
+    let out = write_drawings(&view("four_down_mirrored"), &approval()).unwrap();
+    let mirror = crate::pdf::font::encode("Spiegelbeeld");
+    let text = contents(&out.pdf);
+    assert!(text.contains(" Tj"), "no text found in the content streams");
+    assert!(
+        text.contains(mirror.trim_matches(['<', '>'])),
+        "no mirror note in the parts list"
+    );
+}
+
+#[test]
+fn a_mesh_that_bakes_into_no_faces_is_reported() {
+    let mut v = view("mesh_washers");
+    for s in &mut v.solids {
+        if let Some(m) = &mut s.mesh {
+            m.triangles.clear();
+        }
+    }
+    let out = write_drawings(&v, &approval());
+    match out {
+        Ok(o) => assert!(
+            o.skipped
+                .iter()
+                .any(|s| s.message.contains("not in the picture")),
+            "{:?}",
+            o.skipped.iter().map(|s| &s.message).collect::<Vec<_>>()
+        ),
+        Err(e) => assert!(e.contains("no part can be drawn"), "{e}"),
+    }
+}
