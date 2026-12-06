@@ -16,9 +16,28 @@ pub struct Input<'a> {
     pub rows: &'a [lists::Row],
     /// The assembly in isometric and the row of each of its objects.
     pub iso: Option<(&'a Iso, &'a [usize])>,
+    /// The same parts moved apart (0.19.0), drawn after the assembly.
+    pub exploded: Option<(&'a Iso, &'a [usize])>,
     pub plan: Option<&'a arrangement::Plan>,
     pub notes: Vec<Note>,
     pub skipped: Vec<Skipped>,
+}
+
+/// The rows a picture shows, each once.
+fn shown_rows(iso: &Iso, owner_row: &[usize]) -> Vec<usize> {
+    let mut rows: Vec<usize> = iso
+        .owner
+        .iter()
+        .filter_map(|&o| owner_row.get(o).copied())
+        .collect();
+    rows.sort_unstable();
+    rows.dedup();
+    rows
+}
+
+/// Whether the exploded picture shows at least the rows the whole one does.
+pub fn shows_as_much(apart: (&Iso, &[usize]), whole: (&Iso, &[usize])) -> bool {
+    shown_rows(apart.0, apart.1).len() >= shown_rows(whole.0, whole.1).len()
 }
 
 pub fn write(input: Input) -> Result<DrawingsExport, String> {
@@ -27,10 +46,14 @@ pub fn write(input: Input) -> Result<DrawingsExport, String> {
         lang,
         rows,
         iso,
+        exploded,
         plan,
         notes,
         skipped,
     } = input;
+    // The exploded view only where it names at least the parts the
+    // assembly names: a stair's flights spread apart get too small.
+    let exploded = exploded.filter(|&ex| iso.is_some_and(|whole| shows_as_much(ex, whole)));
     let bom = lists::bom_table_customer(rows, lang);
     let bom_notes = [lang.t("approval_note"), lang.t("approval_balloon_note")];
     let capacity = |paper: sheet::Paper| {
@@ -47,9 +70,10 @@ pub fn write(input: Input) -> Result<DrawingsExport, String> {
     };
     let arrangement_page = 0;
     let assembly_page = usize::from(plan.is_some());
+    let exploded_pages = usize::from(exploded.is_some());
     let pages = assembly_page
         + if iso.is_some() {
-            1 + bom_overflow.len()
+            1 + exploded_pages + bom_overflow.len()
         } else {
             bom_overflow.len()
         };
@@ -88,13 +112,7 @@ pub fn write(input: Input) -> Result<DrawingsExport, String> {
     let row_group: Vec<usize> = rows.iter().map(|r| r.group).collect();
     match iso {
         Some((iso, owner_row)) => {
-            let mut marked: Vec<usize> = iso
-                .owner
-                .iter()
-                .filter_map(|&o| owner_row.get(o).copied())
-                .collect();
-            marked.sort_unstable();
-            marked.dedup();
+            let marked = shown_rows(iso, owner_row);
             let page = assembly::Page {
                 caption: lang.t("assembly").into(),
                 sub: String::new(),
@@ -127,8 +145,34 @@ pub fn write(input: Input) -> Result<DrawingsExport, String> {
                 page: assembly_page,
                 pages: 1,
             });
+            if let Some((ex, ex_owner)) = exploded {
+                let page_no = assembly_page + 1;
+                let page = assembly::Page {
+                    caption: lang.t("exploded").into(),
+                    sub: String::new(),
+                    description: lang.t("exploded_title").into(),
+                    label: lang.t("exploded_title").into(),
+                    focus: None,
+                    marked: shown_rows(ex, ex_owner),
+                    callouts: Vec::new(),
+                    row_group: &row_group,
+                    group_key: None,
+                    approval: true,
+                };
+                let r = assembly::sheet(
+                    &mut doc, page_no, pages, meta, lang, rows, ex, ex_owner, None, &page,
+                );
+                assemblies.push(r);
+                lists_report.push(ListReport {
+                    kind: "exploded".into(),
+                    title: lang.t("exploded_title").into(),
+                    page: page_no,
+                    pages: 1,
+                });
+            }
+            let first_overflow = assembly_page + 1 + exploded_pages;
             for (k, r) in bom_overflow.iter().enumerate() {
-                let page = assembly_page + 1 + k;
+                let page = first_overflow + k;
                 let (mut c, _) = lists::begin(sheet::Paper::A4, lang, &bom_notes);
                 let area = lists::table_box(sheet::Paper::A4, &bom_notes);
                 let x = (area[2] - bom.width()).max(area[0]);
@@ -150,7 +194,7 @@ pub fn write(input: Input) -> Result<DrawingsExport, String> {
                 lists_report.push(ListReport {
                     kind: "bom".into(),
                     title: lang.t("bom_title").into(),
-                    page: assembly_page + 1,
+                    page: first_overflow,
                     pages: bom_overflow.len(),
                 });
             }

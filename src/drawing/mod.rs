@@ -25,6 +25,7 @@ pub mod assembly;
 pub mod balloons;
 pub mod bays;
 pub mod dims;
+pub mod exploded;
 pub mod features;
 pub mod flat;
 pub mod folded;
@@ -636,11 +637,25 @@ pub fn write_drawings(view: &View, meta: &Meta) -> Result<DrawingsExport, String
         .map(|p| p.notes.clone())
         .unwrap_or_default();
     if meta.is_approval() {
+        let exploded = iso
+            .as_ref()
+            .and_then(|_| {
+                // Each kind of part (a row of the parts list) moves as one
+                // piece: the top rail up, the base down, the balusters stay.
+                // When all kinds share a centre, each part moves alone.
+                let rows_of: Vec<usize> = instances.iter().map(|i| i.row).collect();
+                let alone: Vec<usize> = (0..instances.len()).collect();
+                exploded::spread(&instances, &rows_of)
+                    .or_else(|| exploded::spread(&instances, &alone))
+            })
+            .and_then(|moved| assembly::scene(&moved))
+            .and_then(|(sc, owner, _)| sc.render(iso::Dir::Iso).map(|iso| (iso, owner)));
         return approval::write(approval::Input {
             meta,
             lang,
             rows: &rows,
             iso: iso.as_ref().map(|(i, o)| (i, o.as_slice())),
+            exploded: exploded.as_ref().map(|(i, o)| (i, o.as_slice())),
             plan: arrangement_plan.as_ref(),
             notes,
             skipped,
@@ -1158,5 +1173,7 @@ mod tests;
 mod tests_approval;
 #[cfg(test)]
 mod tests_bays;
+#[cfg(test)]
+mod tests_exploded;
 #[cfg(test)]
 mod tests_revolved;

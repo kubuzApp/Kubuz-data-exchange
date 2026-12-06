@@ -387,6 +387,17 @@ solid there, a mesh from its planar faces, rather than left out. `sheets`
 is empty; `lists`, `assembly` and `arrangement` report the pages as for
 the dossier, so a judge reads the same dimensions back.
 
+After the assembly comes an exploded view (0.19.0): the same isometric
+with each kind of part (a row of the parts list) moved away from the
+middle, along the line from the centre of all kinds to its own centre by
+0.7 of that distance, so a top rail goes up, a base plate down and the
+balusters stay; parts hidden inside the assembly (a cabinet's back, the
+fittings) come out and get their balloon. When every kind shares one
+centre each part moves alone. There is no exploded view for one part,
+above 80 moving units, or when it would show fewer rows than the
+assembly; `lists` names it `exploded` and `assemblies` reports its
+balloons.
+
 A flat view carries every sheet part as its blank. A bent sheet is
 folded from its bend lines, but a rolled shell (a transition) or a bent
 tube has none, and its blank alone would be drawn unrolled or straight.
