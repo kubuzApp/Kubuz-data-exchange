@@ -373,7 +373,7 @@ app should show beside the dossier, each a stable `code` and an English
 | `bays-incomplete` | Parts have an `arrangement`, but fewer than two upright lines: no bays are drawn. |
 | `bays-out-of-range` | A level names a `bay` the uprights do not make: it is left off. |
 
-### The approval drawing (0.16.0)
+### The approval drawing (0.17.0)
 
 `meta.profile: "approval"` writes what a customer signs off with an offer
 instead of the workshop dossier: the general arrangement first (three

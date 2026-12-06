@@ -82,7 +82,7 @@ export type DrawingMeta = {
   /** The owner's logo as SVG path data (M L H V C S Q T Z; no arcs), drawn in the title block. */
   logo?: { width: number; height: number; paths: { d: string; fill?: string }[] };
   /**
-   * `workshop` (default): the production dossier. `approval` (0.16.0): the drawing a customer
+   * `workshop` (default): the production dossier. `approval` (0.17.0): the drawing a customer
    * signs off with an offer, the general arrangement (three views with the overall sizes) and the
    * assembly with balloons and a parts list without blank sizes; no cover, lists or part sheets.
    * A part without a flat pattern is drawn as its solid there instead of being skipped.
