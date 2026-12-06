@@ -271,6 +271,22 @@ const LABELS: &[(&str, [&str; 3])] = &[
         ],
     ),
     (
+        "approval_note",
+        [
+            "Ter goedkeuring. Controleer de maten en de uitvoering; na uw akkoord tekenen we elk stuk voor de werkplaats.",
+            "For approval. Check the dimensions and the design; once approved we draw every part for the workshop.",
+            "Pour approbation. Vérifiez les cotes et l'exécution ; après votre accord nous dessinons chaque pièce pour l'atelier.",
+        ],
+    ),
+    (
+        "approval_balloon_note",
+        [
+            "Positienummers volgens de stuklijst.",
+            "Item numbers as in the parts list.",
+            "Repères selon la nomenclature.",
+        ],
+    ),
+    (
         "balloon_note",
         [
             "Positienummers volgens de stuklijst; elke rij linkt naar het blad van het stuk.",

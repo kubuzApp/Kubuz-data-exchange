@@ -179,6 +179,8 @@ pub struct Page<'a> {
     pub row_group: &'a [usize],
     /// The group key, for the report.
     pub group_key: Option<String>,
+    /// The approval drawing's notes instead of the workshop's (0.16.0).
+    pub approval: bool,
 }
 
 /// The pictorial's lines on the sheet: outlines wide, tangent edges thin
@@ -341,7 +343,11 @@ pub fn sheet(
     pg: &Page,
 ) -> AssemblyReport {
     let paper = Paper::A3;
-    let notes = [lang.t("balloon_note"), lang.t("order_note")];
+    let notes: Vec<&str> = if pg.approval {
+        vec![lang.t("approval_note"), lang.t("approval_balloon_note")]
+    } else {
+        vec![lang.t("balloon_note"), lang.t("order_note")]
+    };
     let (mut c, area) = lists::begin(paper, lang, &notes);
     // The parts list in the top right corner, against the frame; without
     // one the picture takes the sheet's width.

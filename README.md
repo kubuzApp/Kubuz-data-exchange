@@ -373,6 +373,20 @@ app should show beside the dossier, each a stable `code` and an English
 | `bays-incomplete` | Parts have an `arrangement`, but fewer than two upright lines: no bays are drawn. |
 | `bays-out-of-range` | A level names a `bay` the uprights do not make: it is left off. |
 
+### The approval drawing (0.16.0)
+
+`meta.profile: "approval"` writes what a customer signs off with an offer
+instead of the workshop dossier: the general arrangement first (three
+views in first angle with the overall length, width and height and the
+pitch runs; also for a product of one part), then the assembly in
+isometric with balloons and a parts list of position, quantity, name,
+material, thickness and weight. No cover, laser list, bend list or part
+sheets, and no links to them; the notes say the drawing is for approval.
+A part that has no flat pattern (a bar, a mesh model) is drawn as its
+solid there, a mesh from its planar faces, rather than left out. `sheets`
+is empty; `lists`, `assembly` and `arrangement` report the pages as for
+the dossier, so a judge reads the same dimensions back.
+
 From the command line:
 
 ```
