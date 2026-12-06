@@ -79,6 +79,7 @@ pub fn write_step(view: &View, name: &str) -> Result<String, String> {
                 group: None,
                 group_name: None,
                 arrangement: None,
+                texture: None,
             })
             .collect()
     } else {

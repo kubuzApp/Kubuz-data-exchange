@@ -22,6 +22,8 @@ pub mod obj;
 pub mod stl;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod tests_textures;
 pub mod usdz;
 
 use std::collections::HashMap;
@@ -124,6 +126,38 @@ pub struct SceneMaterial {
     pub roughness: f64,
     /// 1 is opaque, lower is seen through (glass).
     pub opacity: f64,
+    /// Index in [`Scene::textures`].
+    pub texture: Option<usize>,
+}
+
+/// An image ready to embed.
+#[derive(Clone, Debug, PartialEq)]
+pub struct SceneImage {
+    pub mime: &'static str,
+    pub data: Vec<u8>,
+}
+
+impl SceneImage {
+    pub fn extension(&self) -> &'static str {
+        if self.mime == "image/png" {
+            "png"
+        } else {
+            "jpg"
+        }
+    }
+}
+
+/// A texture set ready to write: images decoded, the tiling in UV units.
+#[derive(Clone, Debug, PartialEq)]
+pub struct SceneTexture {
+    pub id: String,
+    pub base_color: Option<SceneImage>,
+    pub normal: Option<SceneImage>,
+    pub roughness: Option<SceneImage>,
+    /// Tiles per metre: the UVs are metres.
+    pub repeat: f64,
+    pub rotation_deg: f64,
+    pub normal_scale: f64,
 }
 
 /// A part ready to write: which mesh, which look, where.
@@ -165,6 +199,7 @@ impl ScenePart {
             group: None,
             group_name: None,
             arrangement: None,
+            texture: None,
         };
         p.pose() == Pose::Rotation
     }
@@ -187,6 +222,7 @@ impl ScenePart {
 pub struct Scene {
     pub meshes: Vec<SceneMesh>,
     pub materials: Vec<SceneMaterial>,
+    pub textures: Vec<SceneTexture>,
     pub parts: Vec<ScenePart>,
     pub skipped: Vec<(String, String)>,
 }
@@ -202,6 +238,40 @@ impl Scene {
             return Err(format!("units must be mm, not {:?}", view.units));
         }
         let mut scene = Scene::default();
+        let mut texture_at: HashMap<&str, usize> = HashMap::new();
+        for t in &view.textures {
+            let image = |i: &Option<view::Image>,
+                         what: &str|
+             -> Result<Option<SceneImage>, String> {
+                i.as_ref()
+                    .map(|i| scene_image(i).map_err(|e| format!("texture {}: {what}: {e}", t.id)))
+                    .transpose()
+            };
+            if !(t.repeat.is_finite() && t.repeat > 0.0) {
+                return Err(format!(
+                    "texture {}: repeat {} is not above 0",
+                    t.id, t.repeat
+                ));
+            }
+            scene.textures.push(SceneTexture {
+                id: t.id.clone(),
+                base_color: image(&t.base_color, "baseColor")?,
+                normal: image(&t.normal, "normal")?,
+                roughness: image(&t.roughness, "roughness")?,
+                repeat: t.repeat,
+                rotation_deg: if t.rotation_deg.is_finite() {
+                    t.rotation_deg
+                } else {
+                    0.0
+                },
+                normal_scale: if t.normal_scale.is_finite() {
+                    t.normal_scale
+                } else {
+                    1.0
+                },
+            });
+            texture_at.insert(t.id.as_str(), scene.textures.len() - 1);
+        }
         let mut by_solid: HashMap<&str, Option<usize>> = HashMap::new();
         for solid in &view.solids {
             let slot = match solid_mesh(solid) {
@@ -238,6 +308,7 @@ impl Scene {
                     group: None,
                     group_name: None,
                     arrangement: None,
+                    texture: None,
                 })
                 .collect();
             &implicit
@@ -263,7 +334,15 @@ impl Scene {
                 ));
                 continue;
             }
-            let material = scene.material_for(part)?;
+            let texture = match &part.texture {
+                None => None,
+                Some(id) => Some(
+                    *texture_at
+                        .get(id.as_str())
+                        .ok_or_else(|| format!("part {}: no texture {id:?}", part.id))?,
+                ),
+            };
+            let material = scene.material_for(part, texture)?;
             let group = part.group.as_ref().map(|g| {
                 let label = name_in(&part.group_name, lang).unwrap_or_else(|| g.clone());
                 (g.clone(), label)
@@ -291,7 +370,7 @@ impl Scene {
         Ok(scene)
     }
 
-    fn material_for(&mut self, part: &Part) -> Result<usize, String> {
+    fn material_for(&mut self, part: &Part, texture: Option<usize>) -> Result<usize, String> {
         let unit_range = |v: Option<f64>, default: f64, what: &str| -> Result<f64, String> {
             match v {
                 None => Ok(default),
@@ -305,6 +384,7 @@ impl Scene {
             metalness: unit_range(part.metalness, DEFAULT_METALNESS, "metalness")?,
             roughness: unit_range(part.roughness, DEFAULT_ROUGHNESS, "roughness")?,
             opacity: unit_range(part.opacity, 1.0, "opacity")?,
+            texture,
         };
         if let Some(i) = self.materials.iter().position(|m| *m == look) {
             return Ok(i);
@@ -373,6 +453,93 @@ fn solid_mesh(solid: &view::Solid) -> Result<SceneMesh, String> {
         normals,
         triangles,
     })
+}
+
+fn scene_image(image: &view::Image) -> Result<SceneImage, String> {
+    let mime = match image.mime.as_str() {
+        "image/png" => "image/png",
+        "image/jpeg" | "image/jpg" => "image/jpeg",
+        other => return Err(format!("{other:?} is not image/png or image/jpeg")),
+    };
+    let data = unbase64(&image.data)?;
+    let magic_ok = match mime {
+        "image/png" => data.starts_with(b"\x89PNG"),
+        _ => data.starts_with(&[0xFF, 0xD8]),
+    };
+    if !magic_ok {
+        return Err(format!("data is not a {mime}"));
+    }
+    Ok(SceneImage { mime, data })
+}
+
+/// Standard base64 (with or without padding, whitespace ignored).
+pub fn unbase64(text: &str) -> Result<Vec<u8>, String> {
+    let mut out = Vec::with_capacity(text.len() / 4 * 3);
+    let mut acc = 0u32;
+    let mut bits = 0;
+    for c in text.bytes() {
+        let v = match c {
+            b'A'..=b'Z' => c - b'A',
+            b'a'..=b'z' => c - b'a' + 26,
+            b'0'..=b'9' => c - b'0' + 52,
+            b'+' => 62,
+            b'/' => 63,
+            b'=' => break,
+            b' ' | b'\n' | b'\r' | b'\t' => continue,
+            _ => return Err("data is not base64".into()),
+        };
+        acc = (acc << 6) | u32::from(v);
+        bits += 6;
+        if bits >= 8 {
+            bits -= 8;
+            out.push((acc >> bits) as u8);
+            acc &= (1 << bits) - 1;
+        }
+    }
+    Ok(out)
+}
+
+/// Texture coordinates in metres, box-projected in the solid's own frame
+/// (millimetres, Z up) the way the app's viewer lays them after turning the
+/// kernel's Z up into Y up: a face looks along its strongest normal axis.
+/// `v` grows upwards (USD); glTF writes `-v`.
+pub fn box_uvs(mesh: &SceneMesh) -> Vec<[f64; 2]> {
+    let normals = if mesh.normals.len() == mesh.positions.len() {
+        mesh.normals.clone()
+    } else {
+        let mut acc = vec![[0.0; 3]; mesh.positions.len()];
+        for t in &mesh.triangles {
+            let [a, b, c] = t.map(|i| mesh.positions[i as usize]);
+            let u = [0, 1, 2].map(|k| b[k] - a[k]);
+            let w = [0, 1, 2].map(|k| c[k] - a[k]);
+            let n = [
+                u[1] * w[2] - u[2] * w[1],
+                u[2] * w[0] - u[0] * w[2],
+                u[0] * w[1] - u[1] * w[0],
+            ];
+            for &i in t {
+                for k in 0..3 {
+                    acc[i as usize][k] += n[k];
+                }
+            }
+        }
+        acc
+    };
+    mesh.positions
+        .iter()
+        .zip(&normals)
+        .map(|(p, n)| {
+            let [x, y, z] = p.map(|c| c / 1000.0);
+            let [ax, ay, az] = n.map(f64::abs);
+            if ax >= ay && ax >= az {
+                [-y, z]
+            } else if az >= ax && az >= ay {
+                [x, -y]
+            } else {
+                [x, z]
+            }
+        })
+        .collect()
 }
 
 pub fn len(v: P3) -> f64 {

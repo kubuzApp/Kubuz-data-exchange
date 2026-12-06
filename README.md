@@ -393,7 +393,7 @@ part's). A B-rep solid has no triangles and is left out under `skipped`.
 | `glb` (glTF 2.0 binary) | metres, Y up (one root node: scale 0.001 and Z up to Y up) | a node per part, a group node per group of two or more parts; every part its own mesh and buffers, also equal parts (to animate each one); `extras: {partId, material, thickness}` | PBR metallic-roughness per colour, metalness and roughness |
 | `stl` (binary) | millimetres, Z up | every part in one triangle soup | none |
 | `obj` + `.mtl` | millimetres, Y up | `o` per part, named as the part in `lang` | `Kd`, `Ks`, `Ns`, `Pm`, `Pr` per look |
-| `usdz` (USD text in a stored zip) | metres, Y up (one root `Xform`: scale 0.001 and Z up to Y up) | the same tree as GLB: an `Xform` per part with its own `Mesh`, an `Xform` per group of two or more parts; no instances or references, also for equal parts; `customData: {name, partId, material, thickness}` | `UsdPreviewSurface` per colour, metalness and roughness |
+| `usdz` (USD text in a stored zip) | metres, Y up (one root `Xform`: scale 0.001 and Z up to Y up) | the same tree as GLB: an `Xform` per part with its own `Mesh`, an `Xform` per group of two or more parts; no instances or references, also for equal parts; `customData: {name, partId, material, thickness}` | `UsdPreviewSurface` per colour, metalness and roughness; textures through `UsdUVTexture` |
 
 A part's `metalness` and `roughness` (0 to 1) default to brushed steel
 (1.0, 0.45), its colour to light grey. A part's `opacity` (0 to 1, default 1)
@@ -411,6 +411,20 @@ their siblings (`Kubus links` becomes `Kubus_links`); the name as written is
 in `customData`. The zip is stored, not compressed, with every file on a
 multiple of 64 bytes and a fixed date, so equal input gives equal bytes. A
 USDZ is about one and a half times the size of the GLB.
+
+Textures (GLB and USDZ, 0.16.0): the view's `textures` lists tiling sets
+`{ id, baseColor?, normal?, roughness?, repeat, rotationDeg, normalScale }`,
+each image `{ mime: "image/png" | "image/jpeg", data (base64) }`, and a part
+names one with `texture`. The writer box-projects the part's UVs in its
+solid's own frame, 1 UV unit to 1 metre along the face's strongest normal
+axis (as the CPQ viewer lays them), so `repeat` is tiles per metre. The colour
+map multiplies the part's colour, the roughness map's green channel its
+roughness (keep red and blue white: glTF reads metalness from blue), the
+normal map is OpenGL (green up) times `normalScale`. GLB embeds the images and
+tiles them with `KHR_texture_transform`; USDZ puts them under `textures/` in
+the zip and reads them through `UsdUVTexture` and one `UsdTransform2d`.
+Scene Viewer and AR Quick Look read both; keep images at most 2048 px (1024 is
+plenty on a phone). Sets no part names are left out.
 
 `anchoring: "floor"` or `"wall"` (USDZ only, other formats ignore it) writes
 Apple's `Preliminary_AnchoringAPI` on the root: a plane anchor, `horizontal`

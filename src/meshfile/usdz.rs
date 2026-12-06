@@ -14,7 +14,11 @@
 //!   no references, so each one can be animated or edited on its own. A part
 //!   that is a mirror image or a scale gets its mesh baked, as in GLB.
 //! - One `UsdPreviewSurface` material per colour, metalness, roughness and
-//!   opacity (glass). No textures.
+//!   opacity (glass). A part with a texture set gets `primvars:st`
+//!   (box-projected metres, see [`super::box_uvs`]) and its material reads
+//!   the colour, normal and roughness images through `UsdUVTexture`, tiled
+//!   by one `UsdTransform2d`; the images are files of the zip under
+//!   `textures/`.
 //! - With `anchoring`, the root says where AR Quick Look puts the product:
 //!   on a horizontal plane (floor) or a vertical one (wall), as Apple's
 //!   `Preliminary_AnchoringAPI`. The writer does not move or turn the
@@ -30,7 +34,7 @@
 use std::collections::{HashMap, HashSet};
 use std::fmt::Write;
 
-use super::{unit, Anchoring, Scene, SceneMesh, ScenePart};
+use super::{box_uvs, unit, Anchoring, Scene, SceneMesh, ScenePart, SceneTexture};
 use crate::view::P3;
 
 /// The scene's name inside the zip.
@@ -187,7 +191,13 @@ fn write_xform_op(out: &mut String, pad: &str, m: [[f64; 4]; 4]) {
     );
 }
 
-fn write_mesh(out: &mut String, pad: &str, mesh: &SceneMesh, material: &str) {
+fn write_mesh(
+    out: &mut String,
+    pad: &str,
+    mesh: &SceneMesh,
+    uvs: Option<&[[f64; 2]]>,
+    material: &str,
+) {
     let mut min = [f64::INFINITY; 3];
     let mut max = [f64::NEG_INFINITY; 3];
     for p in &mesh.positions {
@@ -233,6 +243,18 @@ fn write_mesh(out: &mut String, pad: &str, mesh: &SceneMesh, material: &str) {
         "{pad}    point3f[] points = [{}]",
         triples(&mesh.positions, 4)
     );
+    if let Some(uvs) = uvs {
+        let mut st = String::with_capacity(uvs.len() * 20);
+        for (i, uv) in uvs.iter().enumerate() {
+            if i > 0 {
+                st.push_str(", ");
+            }
+            let _ = write!(st, "({}, {})", number(uv[0], 5), number(uv[1], 5));
+        }
+        let _ = writeln!(out, "{pad}    texCoord2f[] primvars:st = [{st}] (");
+        let _ = writeln!(out, "{pad}        interpolation = \"vertex\"");
+        let _ = writeln!(out, "{pad}    )");
+    }
     let _ = writeln!(out, "{pad}    uniform token subdivisionScheme = \"none\"");
     let _ = writeln!(out, "{pad}}}");
 }
@@ -245,6 +267,9 @@ fn write_part(
     part: &ScenePart,
     material: &str,
 ) {
+    let uvs = scene.materials[part.material]
+        .texture
+        .map(|_| box_uvs(&scene.meshes[part.mesh]));
     let own;
     let (mesh, matrix) = if part.is_rotation() {
         (&scene.meshes[part.mesh], part.matrix)
@@ -274,7 +299,7 @@ fn write_part(
         write_xform_op(out, &inner, part_rows(matrix, part.position));
         out.push('\n');
     }
-    write_mesh(out, &inner, mesh, material);
+    write_mesh(out, &inner, mesh, uvs.as_deref(), material);
     let _ = writeln!(out, "{pad}}}");
 }
 
@@ -350,23 +375,50 @@ pub fn write_usda(scene: &Scene, name: &str, anchoring: Option<Anchoring>) -> St
             out,
             "                uniform token info:id = \"UsdPreviewSurface\""
         );
-        let _ = writeln!(
-            out,
-            "                color3f inputs:diffuseColor = ({}, {}, {})",
+        let set = m.texture.map(|t| (t, &scene.textures[t]));
+        let rgb = format!(
+            "({}, {}, {})",
             number(m.rgb[0], 6),
             number(m.rgb[1], 6),
             number(m.rgb[2], 6)
         );
+        match set.filter(|(_, t)| t.base_color.is_some()) {
+            Some(_) => {
+                let _ = writeln!(
+                    out,
+                    "                color3f inputs:diffuseColor.connect = <{path}/Color.outputs:rgb>"
+                );
+            }
+            None => {
+                let _ = writeln!(out, "                color3f inputs:diffuseColor = {rgb}");
+            }
+        }
         let _ = writeln!(
             out,
             "                float inputs:metallic = {}",
             number(m.metalness, 6)
         );
-        let _ = writeln!(
-            out,
-            "                float inputs:roughness = {}",
-            number(m.roughness, 6)
-        );
+        match set.filter(|(_, t)| t.roughness.is_some()) {
+            Some(_) => {
+                let _ = writeln!(
+                    out,
+                    "                float inputs:roughness.connect = <{path}/Roughness.outputs:g>"
+                );
+            }
+            None => {
+                let _ = writeln!(
+                    out,
+                    "                float inputs:roughness = {}",
+                    number(m.roughness, 6)
+                );
+            }
+        }
+        if set.is_some_and(|(_, t)| t.normal.is_some()) {
+            let _ = writeln!(
+                out,
+                "                normal3f inputs:normal.connect = <{path}/Normal.outputs:rgb>"
+            );
+        }
         if m.opacity < 1.0 {
             let _ = writeln!(
                 out,
@@ -376,6 +428,9 @@ pub fn write_usda(scene: &Scene, name: &str, anchoring: Option<Anchoring>) -> St
         }
         let _ = writeln!(out, "                token outputs:surface");
         let _ = writeln!(out, "            }}");
+        if let Some((t, set)) = set {
+            write_texture_shaders(&mut out, path, t, set, m);
+        }
         let _ = writeln!(out, "        }}");
     }
     out.push_str("    }\n");
@@ -458,6 +513,110 @@ pub fn write_usda(scene: &Scene, name: &str, anchoring: Option<Anchoring>) -> St
     }
     out.push_str("}\n");
     out
+}
+
+/// The zip path of one image of texture set `t`.
+pub fn texture_file(t: usize, kind: &str, set: &SceneTexture) -> Option<String> {
+    let image = match kind {
+        "color" => set.base_color.as_ref(),
+        "normal" => set.normal.as_ref(),
+        _ => set.roughness.as_ref(),
+    }?;
+    Some(format!("textures/t{}_{kind}.{}", t + 1, image.extension()))
+}
+
+fn write_texture_shaders(
+    out: &mut String,
+    path: &str,
+    t: usize,
+    set: &SceneTexture,
+    m: &super::SceneMaterial,
+) {
+    let pad = "            ";
+    let _ = writeln!(out);
+    let _ = writeln!(out, "{pad}def Shader \"St\"");
+    let _ = writeln!(out, "{pad}{{");
+    let _ = writeln!(
+        out,
+        "{pad}    uniform token info:id = \"UsdPrimvarReader_float2\""
+    );
+    let _ = writeln!(out, "{pad}    string inputs:varname = \"st\"");
+    let _ = writeln!(out, "{pad}    float2 outputs:result");
+    let _ = writeln!(out, "{pad}}}");
+    let _ = writeln!(out);
+    let _ = writeln!(out, "{pad}def Shader \"Tiling\"");
+    let _ = writeln!(out, "{pad}{{");
+    let _ = writeln!(out, "{pad}    uniform token info:id = \"UsdTransform2d\"");
+    let _ = writeln!(
+        out,
+        "{pad}    float2 inputs:in.connect = <{path}/St.outputs:result>"
+    );
+    let _ = writeln!(
+        out,
+        "{pad}    float inputs:rotation = {}",
+        number(-set.rotation_deg, 6)
+    );
+    let _ = writeln!(
+        out,
+        "{pad}    float2 inputs:scale = ({}, {})",
+        number(set.repeat, 6),
+        number(set.repeat, 6)
+    );
+    let _ = writeln!(out, "{pad}    float2 outputs:result");
+    let _ = writeln!(out, "{pad}}}");
+    let s = set.normal_scale;
+    let kinds: [(&str, &str, &str, String, String, &str); 3] = [
+        (
+            "color",
+            "Color",
+            "sRGB",
+            format!(
+                "({}, {}, {}, 1)",
+                number(m.rgb[0], 6),
+                number(m.rgb[1], 6),
+                number(m.rgb[2], 6)
+            ),
+            "(0, 0, 0, 0)".into(),
+            "float3 outputs:rgb",
+        ),
+        (
+            "normal",
+            "Normal",
+            "raw",
+            format!("({}, {}, 2, 1)", number(2.0 * s, 6), number(2.0 * s, 6)),
+            format!("({}, {}, -1, 0)", number(-s, 6), number(-s, 6)),
+            "float3 outputs:rgb",
+        ),
+        (
+            "roughness",
+            "Roughness",
+            "raw",
+            format!("(1, {}, 1, 1)", number(m.roughness, 6)),
+            "(0, 0, 0, 0)".into(),
+            "float outputs:g",
+        ),
+    ];
+    for (kind, prim, space, scale, bias, output) in kinds {
+        let Some(file) = texture_file(t, kind, set) else {
+            continue;
+        };
+        let _ = writeln!(out);
+        let _ = writeln!(out, "{pad}def Shader \"{prim}\"");
+        let _ = writeln!(out, "{pad}{{");
+        let _ = writeln!(out, "{pad}    uniform token info:id = \"UsdUVTexture\"");
+        let _ = writeln!(out, "{pad}    asset inputs:file = @{file}@");
+        let _ = writeln!(
+            out,
+            "{pad}    float2 inputs:st.connect = <{path}/Tiling.outputs:result>"
+        );
+        let _ = writeln!(out, "{pad}    token inputs:wrapS = \"repeat\"");
+        let _ = writeln!(out, "{pad}    token inputs:wrapT = \"repeat\"");
+        let _ = writeln!(out, "{pad}    token inputs:sourceColorSpace = \"{space}\"");
+        let _ = writeln!(out, "{pad}    float4 inputs:scale = {scale}");
+        let _ = writeln!(out, "{pad}    float4 inputs:bias = {bias}");
+        let _ = writeln!(out, "{pad}    {output}");
+        let _ = writeln!(out, "{pad}}}");
+    }
 }
 
 fn crc32(data: &[u8]) -> u32 {
@@ -554,5 +713,26 @@ pub fn write_usdz(
     anchoring: Option<Anchoring>,
 ) -> Result<Vec<u8>, String> {
     let layer = write_usda(scene, name, anchoring);
-    stored_zip(&[(LAYER, layer.as_bytes())])
+    let mut names: Vec<String> = Vec::new();
+    let mut datas: Vec<&[u8]> = Vec::new();
+    for (t, set) in scene.textures.iter().enumerate() {
+        if !scene.materials.iter().any(|m| m.texture == Some(t)) {
+            continue;
+        }
+        for (kind, image) in [
+            ("color", &set.base_color),
+            ("normal", &set.normal),
+            ("roughness", &set.roughness),
+        ] {
+            if let (Some(file), Some(image)) = (texture_file(t, kind, set), image) {
+                names.push(file);
+                datas.push(&image.data);
+            }
+        }
+    }
+    let mut files: Vec<(&str, &[u8])> = vec![(LAYER, layer.as_bytes())];
+    for (name, data) in names.iter().zip(datas) {
+        files.push((name.as_str(), data));
+    }
+    stored_zip(&files)
 }
