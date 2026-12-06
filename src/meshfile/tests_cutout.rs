@@ -75,6 +75,13 @@ fn glb_punches_the_holes_with_a_mask_on_the_solids_own_uvs() {
         "the oak set is left off"
     );
     assert!(doc.get("extensionsUsed").is_none());
+    let texture = color["index"].as_u64().unwrap() as usize;
+    let sampler = &doc["samplers"][doc["textures"][texture]["sampler"].as_u64().unwrap() as usize];
+    assert_eq!(
+        sampler["minFilter"], 9729,
+        "no mipmaps, so holes stay open from afar"
+    );
+    assert_eq!(sampler["wrapS"], 33071);
     let uv = doc["meshes"][0]["primitives"][0]["attributes"]["TEXCOORD_0"]
         .as_u64()
         .unwrap() as usize;
@@ -119,4 +126,25 @@ fn a_cutout_without_a_uv_per_vertex_is_left_off_and_named() {
     let report = out.to_json();
     assert_eq!(report["skipped"][0]["id"], "cube cutout");
     assert_eq!(report["skipped"][0]["message"], "23 uvs for 24 vertices");
+}
+
+#[test]
+fn a_see_through_part_with_holes_keeps_its_web_solid() {
+    let mut view = perforated(24);
+    view["parts"][0]["opacity"] = json!(0.3);
+    let out = run(&view, "glb");
+    let (doc, _) = glb_doc(&out.files[0].data);
+    let material = &doc["materials"][0];
+    assert_eq!(material["alphaMode"], "MASK");
+    assert_eq!(material["pbrMetallicRoughness"]["baseColorFactor"][3], 1.0);
+    let usdz = run(&view, "usdz");
+    let usda = String::from_utf8(
+        zip_files(&usdz.files[0].data)
+            .into_iter()
+            .find(|(name, _)| name.ends_with(".usda") || name.ends_with(".usdc"))
+            .unwrap()
+            .1,
+    )
+    .unwrap();
+    assert!(!usda.contains("inputs:scale"));
 }

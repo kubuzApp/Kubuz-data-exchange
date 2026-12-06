@@ -53,7 +53,7 @@ fn grey_alpha_png(w: u32, h: u32, mask: &[u8]) -> Vec<u8> {
     chunk(
         &mut out,
         b"IDAT",
-        &miniz_oxide::deflate::compress_to_vec_zlib(&raw, 9),
+        &miniz_oxide::deflate::compress_to_vec_zlib(&raw, 6),
     );
     chunk(&mut out, b"IEND", &[]);
     out

@@ -219,9 +219,9 @@ pub fn write_glb(scene: &Scene, name: &str) -> Result<Vec<u8>, String> {
     let mut b = Builder::default();
     let mut images: Vec<Value> = Vec::new();
     let mut textures: Vec<Value> = Vec::new();
-    let mut texture_of = |b: &mut Builder, image: &SceneImage| -> usize {
+    let mut texture_of = |b: &mut Builder, image: &SceneImage, sampler: usize| -> usize {
         images.push(b.image(image));
-        textures.push(json!({ "sampler": 0, "source": images.len() - 1 }));
+        textures.push(json!({ "sampler": sampler, "source": images.len() - 1 }));
         textures.len() - 1
     };
     let mut set_textures: Vec<[Option<usize>; 3]> = Vec::new();
@@ -231,9 +231,9 @@ pub fn write_glb(scene: &Scene, name: &str) -> Result<Vec<u8>, String> {
             continue;
         }
         set_textures.push([
-            t.base_color.as_ref().map(|i| texture_of(&mut b, i)),
-            t.normal.as_ref().map(|i| texture_of(&mut b, i)),
-            t.roughness.as_ref().map(|i| texture_of(&mut b, i)),
+            t.base_color.as_ref().map(|i| texture_of(&mut b, i, 0)),
+            t.normal.as_ref().map(|i| texture_of(&mut b, i, 0)),
+            t.roughness.as_ref().map(|i| texture_of(&mut b, i, 0)),
         ]);
     }
 
@@ -246,7 +246,7 @@ pub fn write_glb(scene: &Scene, name: &str) -> Result<Vec<u8>, String> {
                 .materials
                 .iter()
                 .any(|m| m.cutout == Some(c))
-                .then(|| texture_of(&mut b, image))
+                .then(|| texture_of(&mut b, image, 1))
         })
         .collect();
 
@@ -263,7 +263,7 @@ pub fn write_glb(scene: &Scene, name: &str) -> Result<Vec<u8>, String> {
             let mut material = json!({
                 "name": label,
                 "pbrMetallicRoughness": {
-                    "baseColorFactor": [m.rgb[0], m.rgb[1], m.rgb[2], m.opacity],
+                    "baseColorFactor": [m.rgb[0], m.rgb[1], m.rgb[2], if m.cutout.is_some() { 1.0 } else { m.opacity }],
                     "metallicFactor": m.metalness,
                     "roughnessFactor": m.roughness,
                 },
@@ -395,8 +395,11 @@ pub fn write_glb(scene: &Scene, name: &str) -> Result<Vec<u8>, String> {
     if !textures.is_empty() {
         doc["images"] = json!(images);
         doc["textures"] = json!(textures);
-        doc["samplers"] =
-            json!([{ "magFilter": 9729, "minFilter": 9987, "wrapS": 10497, "wrapT": 10497 }]);
+        // A cutout mask has no mipmaps: a mip level averages holes and web above the cutoff.
+        doc["samplers"] = json!([
+            { "magFilter": 9729, "minFilter": 9987, "wrapS": 10497, "wrapT": 10497 },
+            { "magFilter": 9729, "minFilter": 9729, "wrapS": 33071, "wrapT": 33071 },
+        ]);
         if scene.materials.iter().any(|m| m.texture.is_some()) {
             doc["extensionsUsed"] = json!(["KHR_texture_transform"]);
         }

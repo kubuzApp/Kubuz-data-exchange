@@ -439,7 +439,7 @@ pub fn write_usda(scene: &Scene, name: &str, anchoring: Option<Anchoring>) -> St
             let _ = writeln!(out, "                float inputs:opacityThreshold = 0.5");
             let _ = writeln!(out, "                token outputs:surface");
             let _ = writeln!(out, "            }}");
-            write_cutout_shaders(&mut out, path, c, m.opacity);
+            write_cutout_shaders(&mut out, path, c);
         } else {
             if m.opacity < 1.0 {
                 let _ = writeln!(
@@ -543,7 +543,7 @@ pub fn cutout_file(c: usize) -> String {
     format!("textures/c{}.png", c + 1)
 }
 
-fn write_cutout_shaders(out: &mut String, path: &str, c: usize, opacity: f64) {
+fn write_cutout_shaders(out: &mut String, path: &str, c: usize) {
     let pad = "            ";
     let _ = writeln!(out);
     let _ = writeln!(out, "{pad}def Shader \"CutoutSt\"");
@@ -567,11 +567,6 @@ fn write_cutout_shaders(out: &mut String, path: &str, c: usize, opacity: f64) {
     let _ = writeln!(out, "{pad}    token inputs:wrapS = \"clamp\"");
     let _ = writeln!(out, "{pad}    token inputs:wrapT = \"clamp\"");
     let _ = writeln!(out, "{pad}    token inputs:sourceColorSpace = \"raw\"");
-    let _ = writeln!(
-        out,
-        "{pad}    float4 inputs:scale = (1, 1, 1, {})",
-        number(opacity, 6)
-    );
     let _ = writeln!(out, "{pad}    float outputs:a");
     let _ = writeln!(out, "{pad}}}");
 }
