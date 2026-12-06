@@ -456,6 +456,19 @@ the zip and reads them through `UsdUVTexture` and one `UsdTransform2d`.
 Scene Viewer and AR Quick Look read both; keep images at most 2048 px (1024 is
 plenty on a phone). Sets no part names are left out.
 
+Cutouts (GLB and USDZ, 0.18.0): a solid may carry `cutout: { width, height,
+mask }`, a perforation the app draws by leaving pixels out rather than with
+triangles. `mask` is `width × height` bytes in base64, row 0 first, 0 is a hole
+and anything else is sheet; the solid's `mesh.uvs` gives one `[u, v]` per
+vertex, 0..1 over the mask with v = 0 at row 0 (both skins of a sheet share the
+flat blank's coordinates, so a hole goes through). GLB writes the mask as a
+white PNG with the holes clear, the material's `baseColorTexture` on those UVs,
+`alphaMode: MASK`, `alphaCutoff: 0.5` and double sided; USDZ reads its alpha into
+`opacity` with `opacityThreshold = 0.5` (st turned to USD's bottom-up). The
+part's tiling texture is left off. A mask over 8192 px a side, or a mesh without
+a uv per vertex, drops the cutout: the part is written solid and the cutout is
+listed under `skipped` as `<solid> cutout`. STL and OBJ ignore cutouts.
+
 `anchoring: "floor"` or `"wall"` (USDZ only, other formats ignore it) writes
 Apple's `Preliminary_AnchoringAPI` on the root: a plane anchor, `horizontal`
 for a floor and `vertical` for a wall, so AR Quick Look looks for that surface

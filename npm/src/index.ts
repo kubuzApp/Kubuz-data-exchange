@@ -501,7 +501,10 @@ function base64ToBytes(b64: string): Uint8Array {
  * own mesh, for AR Quick Look on an iPhone or iPad. A part may name a tiling
  * set of the view's `textures` (`{ id, baseColor?, normal?, roughness?,
  * repeat, rotationDeg, normalScale }`, images PNG or JPEG in base64): GLB and
- * USDZ then carry box-projected UVs (metres) and the images. An exact solid has
+ * USDZ then carry box-projected UVs (metres) and the images. A solid may carry
+ * `cutout: { width, height, mask }` (0.18.0: one byte per pixel in base64, 0 a
+ * hole) on `mesh.uvs` (0..1, one per vertex): GLB and USDZ punch those holes
+ * by texture (`alphaMode: MASK`, `opacityThreshold`). An exact solid has
  * no triangles and is listed under `skipped`, with the parts that use it.
  */
 export async function exportMesh(

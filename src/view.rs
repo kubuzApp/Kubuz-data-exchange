@@ -90,6 +90,9 @@ pub struct Solid {
     pub faces: Vec<Face>,
     #[serde(default)]
     pub mesh: Option<Mesh>,
+    /// Holes drawn by texture rather than triangles (GLB and USDZ only).
+    #[serde(default)]
+    pub cutout: Option<Cutout>,
     /// The brake bends of a flat blank (the kernel writes them only when
     /// the view is flat). The DXF writer draws them on the BEND layer.
     #[serde(default)]
@@ -178,6 +181,23 @@ pub struct Mesh {
     /// a cylinder then shades smooth. The STEP writer ignores it.
     #[serde(default)]
     pub normals: Vec<P3>,
+    /// One texture coordinate per vertex, 0..1 over the solid's
+    /// [`Cutout`] mask (GLB and USDZ only; ignored without a cutout).
+    #[serde(default)]
+    pub uvs: Vec<[f64; 2]>,
+}
+
+/// A see-through pattern punched out of a solid's surface (a perforated
+/// sheet the app draws solid): one byte per pixel, rows from v = 0, 0 is a
+/// hole and anything else is sheet. Laid on the mesh's `uvs`; GLB writes it
+/// as `alphaMode: MASK`, USDZ as an opacity threshold.
+#[derive(Clone, Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Cutout {
+    pub width: u32,
+    pub height: u32,
+    /// `width × height` bytes, base64.
+    pub mask: String,
 }
 
 #[derive(Clone, Debug, Deserialize)]
