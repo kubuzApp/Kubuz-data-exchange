@@ -342,6 +342,11 @@ impl Scene {
                         .ok_or_else(|| format!("part {}: no texture {id:?}", part.id))?,
                 ),
             };
+            // A set without images (an app that could not read them) is a plain look.
+            let texture = texture.filter(|&t| {
+                let set = &scene.textures[t];
+                set.base_color.is_some() || set.normal.is_some() || set.roughness.is_some()
+            });
             let material = scene.material_for(part, texture)?;
             let group = part.group.as_ref().map(|g| {
                 let label = name_in(&part.group_name, lang).unwrap_or_else(|| g.clone());
