@@ -397,6 +397,12 @@ arrangement and the assembly) draw that one; the parts list, the weights
 and the flat patterns keep reading `solid`. A bent sheet keeps its own
 fold whatever `formed` says.
 
+The flat view also says how each part is placed. A folded pose puts the
+part's outer skin at its origin, so the drawings move a flat plate by
+half its thickness to match. An app that shows a part flat (a cabinet
+panel) places its neutral plane instead: such a part carries
+`"neutral": true` (0.17.1) and is drawn where the app shows it.
+
 From the command line:
 
 ```

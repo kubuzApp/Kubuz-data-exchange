@@ -331,6 +331,12 @@ pub struct Part {
     /// and the flat patterns keep reading `solid` (0.17.1).
     #[serde(default)]
     pub formed: Option<Formed>,
+    /// The pose places the flat solid's neutral plane, not its outer
+    /// skin: a flat part the app shows flat, as its own viewer draws it.
+    /// The drawings then place a flat plate as it is, without the skin
+    /// offset a folded pose needs (0.17.1).
+    #[serde(default)]
+    pub neutral: bool,
 }
 
 /// A part as made: a solid of the view and its own pose, as [`Part`]

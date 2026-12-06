@@ -255,3 +255,27 @@ fn an_unknown_formed_solid_is_an_error() {
     let err = write_drawings(&v, &approval()).unwrap_err();
     assert!(err.contains("unknown formed solid nope"), "{err}");
 }
+
+#[test]
+fn a_plate_placed_by_its_neutral_plane_is_drawn_where_the_app_shows_it() {
+    // Three cabinet plates the app shows flat (18 and 10 mm): 3200 wide
+    // and 460 deep over their outer faces, as the 3D model has them.
+    let neutral = view("cabinet_sides_neutral");
+    let mut skin = neutral.clone();
+    for p in &mut skin.parts {
+        assert!(p.neutral);
+        p.neutral = false;
+    }
+    let sizes = |v: &View| overall(&write_drawings(v, &approval()).unwrap());
+    let got = sizes(&neutral);
+    assert!(
+        (got[0] - 460.0).abs() < 0.1 && (got[2] - 3200.0).abs() < 0.1,
+        "{got:?}"
+    );
+    // Read as folded poses, each plate moves half its thickness.
+    let off = sizes(&skin);
+    assert!(
+        (off[0] - 465.0).abs() < 0.1 && (off[2] - 3209.0).abs() < 0.1,
+        "{off:?}"
+    );
+}

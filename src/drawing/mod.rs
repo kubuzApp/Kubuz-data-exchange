@@ -218,6 +218,7 @@ pub fn write_drawings(view: &View, meta: &Meta) -> Result<DrawingsExport, String
         position: P3,
         tag: Option<crate::view::Arrangement>,
         formed: Option<crate::view::Formed>,
+        neutral: bool,
     }
     let parts: Vec<PartRef> = if view.parts.is_empty() {
         view.solids
@@ -236,6 +237,7 @@ pub fn write_drawings(view: &View, meta: &Meta) -> Result<DrawingsExport, String
                 position: [0.0; 3],
                 tag: None,
                 formed: None,
+                neutral: false,
             })
             .collect()
     } else {
@@ -267,6 +269,7 @@ pub fn write_drawings(view: &View, meta: &Meta) -> Result<DrawingsExport, String
                 position: p.position,
                 tag: p.arrangement,
                 formed: p.formed.clone(),
+                neutral: p.neutral,
             });
         }
         v
@@ -296,16 +299,18 @@ pub fn write_drawings(view: &View, meta: &Meta) -> Result<DrawingsExport, String
         scale: f64,
         material: String,
         thickness: f64,
-        /// Instances: placement and layout tag of each part, and the
-        /// part as made when the view gives it (solid index and pose).
         placed: Vec<Placed>,
     }
-    type Placed = (
-        [P3; 3],
-        P3,
-        Option<crate::view::Arrangement>,
-        Option<(usize, [P3; 3], P3)>,
-    );
+    /// One part of a group: its placement and layout tag, the part as
+    /// made when the view gives it (solid index and pose), and whether
+    /// its pose places the neutral plane.
+    struct Placed {
+        matrix: [P3; 3],
+        position: P3,
+        tag: Option<crate::view::Arrangement>,
+        formed: Option<(usize, [P3; 3], P3)>,
+        neutral: bool,
+    }
     let mut groups: Vec<Group> = Vec::new();
     // The sub-assemblies in the view's order: key and name.
     let mut assemblies: Vec<(String, String)> = Vec::new();
@@ -331,6 +336,13 @@ pub fn write_drawings(view: &View, meta: &Meta) -> Result<DrawingsExport, String
             },
             None => None,
         };
+        let placed = Placed {
+            matrix: p.matrix,
+            position: p.position,
+            tag: p.tag,
+            formed,
+            neutral: p.neutral,
+        };
         let key = (
             p.group.clone(),
             p.solid.clone(),
@@ -339,7 +351,7 @@ pub fn write_drawings(view: &View, meta: &Meta) -> Result<DrawingsExport, String
         );
         if let Some(&i) = by_blank.get(&key) {
             groups[i].part_ids.push(p.id);
-            groups[i].placed.push((p.matrix, p.position, p.tag, formed));
+            groups[i].placed.push(placed);
             continue;
         }
         let Some(si) = view.solids.iter().position(|s| s.id == p.solid) else {
@@ -372,7 +384,7 @@ pub fn write_drawings(view: &View, meta: &Meta) -> Result<DrawingsExport, String
                 scale,
                 material: p.material,
                 thickness: p.thickness,
-                placed: vec![(p.matrix, p.position, p.tag, formed)],
+                placed: vec![placed],
             });
             continue;
         }
@@ -389,7 +401,7 @@ pub fn write_drawings(view: &View, meta: &Meta) -> Result<DrawingsExport, String
                     scale: p.scale,
                     material: p.material,
                     thickness: p.thickness,
-                    placed: vec![(p.matrix, p.position, p.tag, formed)],
+                    placed: vec![placed],
                 });
             }
             // The approval drawing shows the part as its solid: the
@@ -406,7 +418,7 @@ pub fn write_drawings(view: &View, meta: &Meta) -> Result<DrawingsExport, String
                     scale: p.scale,
                     material: p.material,
                     thickness: p.thickness,
-                    placed: vec![(p.matrix, p.position, p.tag, formed)],
+                    placed: vec![placed],
                 });
             }
             Err(message) => skipped.push(Skipped {
@@ -538,34 +550,39 @@ pub fn write_drawings(view: &View, meta: &Meta) -> Result<DrawingsExport, String
     let mut instances = Vec::new();
     for (k, &gi) in order.iter().enumerate() {
         let g = &groups[gi];
-        for (m, p, tag, formed) in &g.placed {
+        for pl in &g.placed {
+            let (m, p) = (pl.matrix, pl.position);
             let bent = g.blank.as_ref().is_some_and(|b| !b.bends.is_empty());
-            let (shape, matrix, position) = match (&g.blank, formed) {
+            let (shape, matrix, position) = match (&g.blank, pl.formed) {
                 (Some(b), _) if bent => (
                     assembly::Shape::Blank {
                         blank: b,
                         thickness: g.thickness,
                     },
-                    *m,
-                    *p,
+                    m,
+                    p,
                 ),
-                (_, Some((fi, fm, fp))) => (assembly::Shape::Solid(&view.solids[*fi]), *fm, *fp),
+                (_, Some((fi, fm, fp))) => (assembly::Shape::Solid(&view.solids[fi]), fm, fp),
                 // A plate without bends is its solid, thickness and
-                // holes included.
+                // holes included; placed by its neutral plane it needs
+                // no skin offset.
+                (Some(_), None) if pl.neutral => {
+                    (assembly::Shape::Solid(&view.solids[g.solid]), m, p)
+                }
                 (Some(b), None) => (
                     assembly::Shape::Plate {
                         solid: &view.solids[g.solid],
                         blank: b,
                     },
-                    *m,
-                    *p,
+                    m,
+                    p,
                 ),
                 (None, None) => (
                     assembly::Shape::Solid(
                         baked[g.solid].as_ref().unwrap_or(&view.solids[g.solid]),
                     ),
-                    *m,
-                    *p,
+                    m,
+                    p,
                 ),
             };
             instances.push(assembly::Instance {
@@ -573,7 +590,7 @@ pub fn write_drawings(view: &View, meta: &Meta) -> Result<DrawingsExport, String
                 shape,
                 matrix,
                 position,
-                tag: *tag,
+                tag: pl.tag,
             });
         }
     }
