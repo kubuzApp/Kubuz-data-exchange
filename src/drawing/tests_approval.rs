@@ -55,4 +55,21 @@ fn a_part_without_a_flat_pattern_is_drawn_as_its_solid_not_left_out() {
     let left_out = workshop.map(|w| w.skipped.len()).unwrap_or(usize::MAX);
     assert!(out.skipped.len() <= left_out);
     assert!(out.assembly.is_some() || out.arrangement.is_some());
+    // The washers bake into faces: every part is in the picture.
+    assert!(
+        out.skipped.is_empty(),
+        "{:?}",
+        out.skipped.iter().map(|s| &s.message).collect::<Vec<_>>()
+    );
+}
+
+#[test]
+fn a_mirrored_folded_part_is_in_the_approval_picture() {
+    let out = write_drawings(&view("four_down_mirrored"), &approval()).unwrap();
+    assert!(
+        out.skipped.is_empty(),
+        "{:?}",
+        out.skipped.iter().map(|s| &s.message).collect::<Vec<_>>()
+    );
+    assert!(out.assembly.is_some() || out.arrangement.is_some());
 }

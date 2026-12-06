@@ -333,14 +333,21 @@ pub fn write_drawings(view: &View, meta: &Meta) -> Result<DrawingsExport, String
                 continue;
             }
             by_blank.insert(key, groups.len());
+            // The approval drawing places the solid by its full matrix; the
+            // mirror flag only names it "mirror of" in the parts list.
+            let (mirror, scale) = if meta.is_approval() {
+                (p.mirror, p.scale)
+            } else {
+                (false, 1.0)
+            };
             groups.push(Group {
                 part_ids: vec![p.id],
                 name: p.name,
                 assembly,
                 blank: None,
                 solid: si,
-                mirror: false,
-                scale: 1.0,
+                mirror,
+                scale,
                 material: p.material,
                 thickness: p.thickness,
                 placed: vec![(p.matrix, p.position, p.tag)],
@@ -384,6 +391,21 @@ pub fn write_drawings(view: &View, meta: &Meta) -> Result<DrawingsExport, String
                 id: p.id,
                 message: format!("no flat pattern: {message}"),
             }),
+        }
+    }
+    // A part the approval picture cannot show (a mesh that would not bake
+    // into faces) keeps its parts-list row and is reported, never dropped silently.
+    if meta.is_approval() {
+        for g in &groups {
+            let drawable = baked[g.solid].as_ref().unwrap_or(&view.solids[g.solid]);
+            if g.blank.is_none() && drawable.faces.is_empty() {
+                for id in &g.part_ids {
+                    skipped.push(Skipped {
+                        id: id.clone(),
+                        message: "in the parts list, not in the picture: no faces to draw".into(),
+                    });
+                }
+            }
         }
     }
     if groups.is_empty() {
