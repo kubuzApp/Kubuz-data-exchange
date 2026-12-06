@@ -109,22 +109,68 @@ fn the_customer_parts_list_names_a_mirrored_folded_part() {
 }
 
 #[test]
+fn a_scaled_mirrored_folded_part_still_names_its_twin() {
+    let mut v = view("four_down");
+    let solid = v.solids.iter().find(|s| s.id == v.parts[0].solid).unwrap();
+    assert!(
+        crate::drawing::folded::is_folded(solid),
+        "the fixture must take the folded path"
+    );
+    v.parts[0].matrix = Some([[3.0, 0.0, 0.0], [0.0, 3.0, 0.0], [0.0, 0.0, 3.0]]);
+    let mut twin = v.parts[0].clone();
+    twin.id = "Twin".into();
+    twin.matrix = Some([[3.0, 0.0, 0.0], [0.0, -3.0, 0.0], [0.0, 0.0, 3.0]]);
+    v.parts.push(twin);
+    let out = write_drawings(&v, &approval()).unwrap();
+    assert!(
+        out.skipped.is_empty(),
+        "{:?}",
+        out.skipped.iter().map(|s| &s.message).collect::<Vec<_>>()
+    );
+    let mirror = crate::pdf::font::encode("Spiegelbeeld");
+    assert!(contents(&out.pdf).contains(mirror.trim_matches(['<', '>'])));
+}
+
+#[test]
+fn a_mirrored_folded_part_is_no_twin_of_a_part_at_another_scale() {
+    let mut v = view("four_down");
+    let mut twin = v.parts[0].clone();
+    twin.id = "Twin".into();
+    twin.matrix = Some([[3.0, 0.0, 0.0], [0.0, -3.0, 0.0], [0.0, 0.0, 3.0]]);
+    v.parts.push(twin);
+    let out = write_drawings(&v, &approval()).unwrap();
+    let mirror = crate::pdf::font::encode("Spiegelbeeld");
+    assert!(!contents(&out.pdf).contains(mirror.trim_matches(['<', '>'])));
+}
+
+#[test]
 fn a_mesh_that_bakes_into_no_faces_is_reported() {
     let mut v = view("mesh_washers");
+    let mut meshes = Vec::new();
     for s in &mut v.solids {
         if let Some(m) = &mut s.mesh {
             m.triangles.clear();
+            meshes.push(s.id.clone());
         }
     }
-    let out = write_drawings(&v, &approval());
-    match out {
-        Ok(o) => assert!(
-            o.skipped
+    let mesh_parts: Vec<String> = v
+        .parts
+        .iter()
+        .filter(|p| meshes.contains(&p.solid))
+        .map(|p| p.id.clone())
+        .collect();
+    assert!(!mesh_parts.is_empty());
+    let out = write_drawings(&v, &approval()).unwrap();
+    for id in &mesh_parts {
+        assert!(
+            out.skipped
                 .iter()
-                .any(|s| s.message.contains("not in the picture")),
-            "{:?}",
-            o.skipped.iter().map(|s| &s.message).collect::<Vec<_>>()
-        ),
-        Err(e) => assert!(e.contains("no part can be drawn"), "{e}"),
+                .any(|s| &s.id == id && s.message.contains("not in the picture")),
+            "{id}: {:?}",
+            out.skipped
+                .iter()
+                .map(|s| (&s.id, &s.message))
+                .collect::<Vec<_>>()
+        );
     }
 }
