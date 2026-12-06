@@ -498,8 +498,11 @@ function base64ToBytes(b64: string): Uint8Array {
  * of the parts. STL is one merged body in
  * millimetres, Z up. OBJ is millimetres, Y up, one object per part, with an
  * MTL. USDZ is metres and Y up with the same tree as GLB and every part its
- * own mesh, for AR Quick Look on an iPhone or iPad. An exact solid has no triangles and is listed under `skipped`, with
- * the parts that use it.
+ * own mesh, for AR Quick Look on an iPhone or iPad. A part may name a tiling
+ * set of the view's `textures` (`{ id, baseColor?, normal?, roughness?,
+ * repeat, rotationDeg, normalScale }`, images PNG or JPEG in base64): GLB and
+ * USDZ then carry box-projected UVs (metres) and the images. An exact solid has
+ * no triangles and is listed under `skipped`, with the parts that use it.
  */
 export async function exportMesh(
   view: object | string,
