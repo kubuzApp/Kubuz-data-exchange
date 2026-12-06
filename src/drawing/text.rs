@@ -221,6 +221,8 @@ const LABELS: &[(&str, [&str; 3])] = &[
             "Repères sur les sous-ensembles ; chaque nom renvoie à sa feuille.",
         ],
     ),
+    ("exploded", ["EXPLOSIETEKENING", "EXPLODED VIEW", "VUE ÉCLATÉE"]),
+    ("exploded_title", ["Explosietekening", "Exploded view", "Vue éclatée"]),
     ("assembly_title", ["Samenstelling en stuklijst", "Assembly and parts list", "Ensemble et nomenclature"]),
     ("bom", ["STUKLIJST", "PARTS LIST", "NOMENCLATURE"]),
     ("arrangement", ["SAMENSTELLINGSTEKENING", "GENERAL ARRANGEMENT", "PLAN D'ENSEMBLE"]),
