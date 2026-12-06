@@ -19,6 +19,7 @@ use crate::dxf::{blank, Skipped};
 use crate::pdf::{Doc, DocInfo};
 use crate::view::{Pose, View, P3};
 
+pub mod approval;
 pub mod arrangement;
 pub mod assembly;
 pub mod balloons;
@@ -72,6 +73,17 @@ pub struct Meta {
     /// The general tolerance note, e.g. `ISO 2768-mK`.
     pub tolerances: String,
     pub logo: Option<logo::Logo>,
+    /// `workshop` (default): the production dossier. `approval`: the
+    /// drawing a customer signs off with the offer, the general
+    /// arrangement and the assembly with its parts list, no lists or part
+    /// sheets for the workshop (0.16.0).
+    pub profile: String,
+}
+
+impl Meta {
+    pub fn is_approval(&self) -> bool {
+        self.profile == "approval"
+    }
 }
 
 impl Default for Meta {
@@ -92,6 +104,7 @@ impl Default for Meta {
             language: "nl".into(),
             tolerances: "ISO 2768-mK".into(),
             logo: None,
+            profile: "workshop".into(),
         }
     }
 }
@@ -256,6 +269,18 @@ pub fn write_drawings(view: &View, meta: &Meta) -> Result<DrawingsExport, String
         v
     };
 
+    // The approval drawing draws a part that only came as a mesh (a
+    // bought part, a glTF model) from its planar faces.
+    let baked: Vec<Option<crate::view::Solid>> = view
+        .solids
+        .iter()
+        .map(|s| match &s.mesh {
+            Some(m) if meta.is_approval() && s.faces.is_empty() => {
+                crate::mesh::mesh_to_brep(&s.id, m).ok()
+            }
+            _ => None,
+        })
+        .collect();
     // Group the parts by blank, keeping the view's order.
     struct Group {
         part_ids: Vec<String>,
@@ -300,7 +325,7 @@ pub fn write_drawings(view: &View, meta: &Meta) -> Result<DrawingsExport, String
         };
         let solid = &view.solids[si];
         if solid.mesh.is_none() && folded::is_folded(solid) {
-            if p.mirror || (p.scale - 1.0).abs() > 1e-9 {
+            if !meta.is_approval() && (p.mirror || (p.scale - 1.0).abs() > 1e-9) {
                 skipped.push(Skipped {
                     id: p.id,
                     message: "a mirrored or scaled folded part is not drawn yet".into(),
@@ -308,14 +333,21 @@ pub fn write_drawings(view: &View, meta: &Meta) -> Result<DrawingsExport, String
                 continue;
             }
             by_blank.insert(key, groups.len());
+            // The approval drawing places the solid by its full matrix; the
+            // mirror flag only names it "mirror of" in the parts list.
+            let (mirror, scale) = if meta.is_approval() {
+                (p.mirror, p.scale)
+            } else {
+                (false, 1.0)
+            };
             groups.push(Group {
                 part_ids: vec![p.id],
                 name: p.name,
                 assembly,
                 blank: None,
                 solid: si,
-                mirror: false,
-                scale: 1.0,
+                mirror,
+                scale,
                 material: p.material,
                 thickness: p.thickness,
                 placed: vec![(p.matrix, p.position, p.tag)],
@@ -338,10 +370,42 @@ pub fn write_drawings(view: &View, meta: &Meta) -> Result<DrawingsExport, String
                     placed: vec![(p.matrix, p.position, p.tag)],
                 });
             }
+            // The approval drawing shows the part as its solid: the
+            // customer sees it, only the workshop needs its blank.
+            Err(_) if meta.is_approval() => {
+                by_blank.insert(key, groups.len());
+                groups.push(Group {
+                    part_ids: vec![p.id],
+                    name: p.name,
+                    assembly,
+                    blank: None,
+                    solid: si,
+                    mirror: p.mirror,
+                    scale: p.scale,
+                    material: p.material,
+                    thickness: p.thickness,
+                    placed: vec![(p.matrix, p.position, p.tag)],
+                });
+            }
             Err(message) => skipped.push(Skipped {
                 id: p.id,
                 message: format!("no flat pattern: {message}"),
             }),
+        }
+    }
+    // A part the approval picture cannot show (a mesh that would not bake
+    // into faces) keeps its parts-list row and is reported, never dropped silently.
+    if meta.is_approval() {
+        for g in &groups {
+            let drawable = baked[g.solid].as_ref().unwrap_or(&view.solids[g.solid]);
+            if g.blank.is_none() && drawable.faces.is_empty() {
+                for id in &g.part_ids {
+                    skipped.push(Skipped {
+                        id: id.clone(),
+                        message: "in the parts list, not in the picture: no faces to draw".into(),
+                    });
+                }
+            }
         }
     }
     if groups.is_empty() {
@@ -465,7 +529,9 @@ pub fn write_drawings(view: &View, meta: &Meta) -> Result<DrawingsExport, String
                         solid: &view.solids[g.solid],
                         blank: b,
                     },
-                    None => assembly::Shape::Solid(&view.solids[g.solid]),
+                    None => assembly::Shape::Solid(
+                        baked[g.solid].as_ref().unwrap_or(&view.solids[g.solid]),
+                    ),
                 },
                 matrix: *m,
                 position: *p,
@@ -477,14 +543,30 @@ pub fn write_drawings(view: &View, meta: &Meta) -> Result<DrawingsExport, String
     let iso = scene
         .as_ref()
         .and_then(|(sc, owner, _)| sc.render(iso::Dir::Iso).map(|iso| (iso, owner)));
-    let arrangement_plan = scene
-        .as_ref()
-        .filter(|_| iso.is_some())
-        .and_then(|(sc, owner, tags)| arrangement::plan(sc, owner, tags, &rows));
+    let arrangement_plan =
+        scene
+            .as_ref()
+            .filter(|_| iso.is_some())
+            .and_then(|(sc, owner, tags)| {
+                // One part still gets its three views on the approval drawing.
+                let min_objects = if meta.is_approval() { 1 } else { 2 };
+                arrangement::plan(sc, owner, tags, &rows, min_objects)
+            });
     let notes = arrangement_plan
         .as_ref()
         .map(|p| p.notes.clone())
         .unwrap_or_default();
+    if meta.is_approval() {
+        return approval::write(approval::Input {
+            meta,
+            lang,
+            rows: &rows,
+            iso: iso.as_ref().map(|(i, o)| (i, o.as_slice())),
+            plan: arrangement_plan.as_ref(),
+            notes,
+            skipped,
+        });
+    }
 
     // Page plan: cover, assembly (+ parts list overflow), laser list,
     // bend list, then the sheets.
@@ -722,6 +804,7 @@ pub fn write_drawings(view: &View, meta: &Meta) -> Result<DrawingsExport, String
                 callouts,
                 row_group: &row_group,
                 group_key: None,
+                approval: false,
             };
             let r = assembly::sheet(
                 &mut doc,
@@ -791,6 +874,7 @@ pub fn write_drawings(view: &View, meta: &Meta) -> Result<DrawingsExport, String
                     callouts: Vec::new(),
                     row_group: &row_group,
                     group_key: Some(assemblies[*g].0.clone()),
+                    approval: false,
                 };
                 let n = table.rows.len();
                 let r = assembly::sheet(
@@ -991,6 +1075,8 @@ pub fn base64(bytes: &[u8]) -> String {
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod tests_approval;
 #[cfg(test)]
 mod tests_bays;
 #[cfg(test)]

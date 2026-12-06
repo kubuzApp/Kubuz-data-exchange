@@ -216,8 +216,9 @@ pub fn plan(
     owner_row: &[usize],
     tags: &[Option<crate::view::Arrangement>],
     rows: &[Row],
+    min_objects: usize,
 ) -> Option<Plan> {
-    if scene.objects() < 2 {
+    if scene.objects() < min_objects.max(1) {
         return None;
     }
     let front = scene.render(Dir::Front)?;
