@@ -279,3 +279,43 @@ fn a_plate_placed_by_its_neutral_plane_is_drawn_where_the_app_shows_it() {
         "{off:?}"
     );
 }
+
+#[test]
+fn a_formed_part_is_placed_by_its_own_pose() {
+    let mut v = view("transition_flat_formed");
+    let mut moved = v.parts[0].clone();
+    moved.id = "Second".into();
+    // Same flat solid and pose, but made 1000 mm further along x (its axis, 300.5 long).
+    moved.formed.as_mut().unwrap().position[0] += 1000.0;
+    v.parts.push(moved);
+    let made = overall(&write_drawings(&v, &approval()).unwrap());
+    assert!(made.iter().any(|&x| (x - 1300.5).abs() < 0.5), "{made:?}");
+}
+
+#[test]
+fn a_formed_matrix_that_shears_is_an_error() {
+    let mut v = view("transition_flat_formed");
+    v.parts[0].formed.as_mut().unwrap().matrix =
+        [[1.0, 0.5, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]];
+    let err = write_drawings(&v, &approval()).unwrap_err();
+    assert!(err.contains("formed matrix"), "{err}");
+}
+
+#[test]
+fn a_formed_mesh_without_faces_is_reported() {
+    let mut v = view("transition_flat_formed");
+    let mut empty = v.solids[0].clone();
+    empty.id = "empty".into();
+    empty.faces.clear();
+    v.solids.push(empty);
+    v.parts[0].formed.as_mut().unwrap().solid = "empty".into();
+    let out = write_drawings(&v, &approval());
+    let reported = match out {
+        Ok(o) => o
+            .skipped
+            .iter()
+            .any(|s| s.message.contains("not in the picture")),
+        Err(e) => e.contains("not in the picture") || e.contains("no part"),
+    };
+    assert!(reported);
+}

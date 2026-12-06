@@ -253,6 +253,16 @@ pub fn write_drawings(view: &View, meta: &Meta) -> Result<DrawingsExport, String
                     ))
                 }
             };
+            if let Some(f) = &p.formed {
+                let mut q = p.clone();
+                q.matrix = Some(f.matrix);
+                if q.pose() == Pose::Other {
+                    return Err(format!(
+                        "part {}: formed matrix must be a rotation, a mirror image or a uniform scale",
+                        p.id
+                    ));
+                }
+            }
             let group = p.group.clone().unwrap_or_default();
             v.push(PartRef {
                 id: p.id.clone(),
@@ -430,10 +440,20 @@ pub fn write_drawings(view: &View, meta: &Meta) -> Result<DrawingsExport, String
     // A part the approval picture cannot show (a mesh that would not bake
     // into faces) keeps its parts-list row and is reported, never dropped silently.
     if meta.is_approval() {
+        let faceless = |i: usize| {
+            baked[i]
+                .as_ref()
+                .unwrap_or(&view.solids[i])
+                .faces
+                .is_empty()
+        };
         for g in &groups {
-            let drawable = baked[g.solid].as_ref().unwrap_or(&view.solids[g.solid]);
-            if g.blank.is_none() && drawable.faces.is_empty() {
-                for id in &g.part_ids {
+            for (id, pl) in g.part_ids.iter().zip(&g.placed) {
+                let blind = match pl.formed {
+                    Some((fi, _, _)) => faceless(fi),
+                    None => g.blank.is_none() && faceless(g.solid),
+                };
+                if blind {
                     skipped.push(Skipped {
                         id: id.clone(),
                         message: "in the parts list, not in the picture: no faces to draw".into(),
@@ -562,7 +582,11 @@ pub fn write_drawings(view: &View, meta: &Meta) -> Result<DrawingsExport, String
                     m,
                     p,
                 ),
-                (_, Some((fi, fm, fp))) => (assembly::Shape::Solid(&view.solids[fi]), fm, fp),
+                (_, Some((fi, fm, fp))) => (
+                    assembly::Shape::Solid(baked[fi].as_ref().unwrap_or(&view.solids[fi])),
+                    fm,
+                    fp,
+                ),
                 // A plate without bends is its solid, thickness and
                 // holes included; placed by its neutral plane it needs
                 // no skin offset.
