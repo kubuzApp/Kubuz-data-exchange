@@ -23,6 +23,47 @@ pub struct View {
     pub solids: Vec<Solid>,
     #[serde(default)]
     pub parts: Vec<Part>,
+    /// Tiling texture sets a part can name with `texture` (GLB and USDZ).
+    #[serde(default)]
+    pub textures: Vec<Texture>,
+}
+
+/// One tiling texture set, laid on box-projected UVs in the solid's own
+/// frame where 1 UV unit is 1 metre (as the app's viewer lays it).
+#[derive(Clone, Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Texture {
+    pub id: String,
+    /// Colour map, multiplied with the part's colour.
+    #[serde(default)]
+    pub base_color: Option<Image>,
+    /// Tangent-space normal map, OpenGL convention (green up).
+    #[serde(default)]
+    pub normal: Option<Image>,
+    /// Roughness in the green channel, multiplied with the part's roughness;
+    /// red and blue should be white (glTF reads metalness from blue).
+    #[serde(default)]
+    pub roughness: Option<Image>,
+    /// Tiles per metre.
+    #[serde(default = "one")]
+    pub repeat: f64,
+    /// Turn of the texture on the surface, degrees.
+    #[serde(default)]
+    pub rotation_deg: f64,
+    #[serde(default = "one")]
+    pub normal_scale: f64,
+}
+
+/// A PNG or JPEG image, base64.
+#[derive(Clone, Debug, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct Image {
+    pub mime: String,
+    pub data: String,
+}
+
+fn one() -> f64 {
+    1.0
 }
 
 fn mm() -> String {
@@ -281,6 +322,9 @@ pub struct Part {
     /// and the export says so ([`crate::drawing::Note`]).
     #[serde(default)]
     pub arrangement: Option<Arrangement>,
+    /// The id of a texture set in the view's `textures` (GLB and USDZ only).
+    #[serde(default)]
+    pub texture: Option<String>,
 }
 
 /// A part's place in a cabinet's layout:
