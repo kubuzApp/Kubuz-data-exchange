@@ -316,7 +316,14 @@ pub fn write_glb(scene: &Scene, name: &str) -> Result<Vec<u8>, String> {
     for part in &scene.parts {
         let look = &scene.materials[part.material];
         let uvs = if look.cutout.is_some() {
-            Some(scene.meshes[part.mesh].uvs.clone())
+            // `vec2` turns v over for the tiling textures; a mask's v already counts rows down.
+            Some(
+                scene.meshes[part.mesh]
+                    .uvs
+                    .iter()
+                    .map(|uv| [uv[0], -uv[1]])
+                    .collect(),
+            )
         } else {
             look.texture.map(|_| {
                 uvs_of

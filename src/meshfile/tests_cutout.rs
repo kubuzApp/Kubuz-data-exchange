@@ -86,6 +86,21 @@ fn glb_punches_the_holes_with_a_mask_on_the_solids_own_uvs() {
         .as_u64()
         .unwrap() as usize;
     assert_eq!(doc["accessors"][uv]["count"], 24);
+    let uv_view =
+        &doc["bufferViews"][doc["accessors"][uv]["bufferView"].as_u64().unwrap() as usize];
+    let uv_at = uv_view["byteOffset"].as_u64().unwrap_or(0) as usize;
+    let written: Vec<f32> = bin[uv_at..uv_at + 24 * 8]
+        .chunks(4)
+        .map(|b| f32::from_le_bytes(b.try_into().unwrap()))
+        .collect();
+    let given = &perforated(24)["solids"][0]["mesh"]["uvs"];
+    for (i, pair) in written.chunks(2).enumerate() {
+        assert!((pair[0] as f64 - given[i][0].as_f64().unwrap()).abs() < 1e-6);
+        assert!(
+            (pair[1] as f64 - given[i][1].as_f64().unwrap()).abs() < 1e-6,
+            "v counts mask rows down, as written"
+        );
+    }
     let view = &doc["bufferViews"][doc["images"][0]["bufferView"].as_u64().unwrap() as usize];
     let at = view["byteOffset"].as_u64().unwrap() as usize;
     let png = &bin[at..at + view["byteLength"].as_u64().unwrap() as usize];
