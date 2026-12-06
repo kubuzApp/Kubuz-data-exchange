@@ -340,6 +340,7 @@ mod tests {
         }
         Mesh {
             normals: Vec::new(),
+            uvs: Vec::new(),
             vertices,
             triangles,
         }
@@ -400,6 +401,7 @@ mod tests {
             "washer",
             &Mesh {
                 normals: Vec::new(),
+                uvs: Vec::new(),
                 vertices,
                 triangles,
             },

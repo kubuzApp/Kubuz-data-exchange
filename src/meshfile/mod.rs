@@ -17,11 +17,14 @@
 //! A solid without a `mesh` (an exact B-rep) is skipped with a reason, and
 //! so are the parts that use it: the app sends the kernel's triangles.
 
+mod cutout;
 pub mod glb;
 pub mod obj;
 pub mod stl;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod tests_cutout;
 #[cfg(test)]
 mod tests_textures;
 pub mod usdz;
@@ -114,6 +117,10 @@ pub struct SceneMesh {
     /// Unit normals per vertex, or empty.
     pub normals: Vec<P3>,
     pub triangles: Vec<[u32; 3]>,
+    /// One coordinate per vertex on the solid's cutout mask, or empty.
+    pub uvs: Vec<[f64; 2]>,
+    /// Index in [`Scene::cutouts`]: the holes drawn by texture.
+    pub cutout: Option<usize>,
 }
 
 /// A look: colour, metalness and roughness.
@@ -128,6 +135,9 @@ pub struct SceneMaterial {
     pub opacity: f64,
     /// Index in [`Scene::textures`].
     pub texture: Option<usize>,
+    /// Index in [`Scene::cutouts`]: a mask that punches holes, laid on the
+    /// mesh's own `uvs` (the tiling texture is then left off).
+    pub cutout: Option<usize>,
 }
 
 /// An image ready to embed.
@@ -225,6 +235,8 @@ pub struct Scene {
     pub meshes: Vec<SceneMesh>,
     pub materials: Vec<SceneMaterial>,
     pub textures: Vec<SceneTexture>,
+    /// Cutout masks as PNG, white with the holes clear.
+    pub cutouts: Vec<SceneImage>,
     pub parts: Vec<ScenePart>,
     pub skipped: Vec<(String, String)>,
 }
@@ -277,7 +289,23 @@ impl Scene {
         let mut by_solid: HashMap<&str, Option<usize>> = HashMap::new();
         for solid in &view.solids {
             let slot = match solid_mesh(solid) {
-                Ok(mesh) => {
+                Ok(mut mesh) => {
+                    mesh.cutout = match cutout::cutout_png(solid, mesh.positions.len()) {
+                        Ok(Some(png)) => {
+                            scene.cutouts.push(png);
+                            Some(scene.cutouts.len() - 1)
+                        }
+                        Ok(None) => None,
+                        Err(message) => {
+                            scene
+                                .skipped
+                                .push((format!("{} cutout", solid.id), message));
+                            None
+                        }
+                    };
+                    if mesh.cutout.is_none() {
+                        mesh.uvs.clear();
+                    }
                     scene.meshes.push(mesh);
                     Some(scene.meshes.len() - 1)
                 }
@@ -351,7 +379,9 @@ impl Scene {
                 let set = &scene.textures[t];
                 set.base_color.is_some() || set.normal.is_some() || set.roughness.is_some()
             });
-            let material = scene.material_for(part, texture)?;
+            let cutout = scene.meshes[mesh].cutout;
+            let material =
+                scene.material_for(part, if cutout.is_some() { None } else { texture }, cutout)?;
             let group = part.group.as_ref().map(|g| {
                 let label = name_in(&part.group_name, lang).unwrap_or_else(|| g.clone());
                 (g.clone(), label)
@@ -379,7 +409,12 @@ impl Scene {
         Ok(scene)
     }
 
-    fn material_for(&mut self, part: &Part, texture: Option<usize>) -> Result<usize, String> {
+    fn material_for(
+        &mut self,
+        part: &Part,
+        texture: Option<usize>,
+        cutout: Option<usize>,
+    ) -> Result<usize, String> {
         let unit_range = |v: Option<f64>, default: f64, what: &str| -> Result<f64, String> {
             match v {
                 None => Ok(default),
@@ -394,6 +429,7 @@ impl Scene {
             roughness: unit_range(part.roughness, DEFAULT_ROUGHNESS, "roughness")?,
             opacity: unit_range(part.opacity, 1.0, "opacity")?,
             texture,
+            cutout,
         };
         if let Some(i) = self.materials.iter().position(|m| *m == look) {
             return Ok(i);
@@ -457,10 +493,17 @@ fn solid_mesh(solid: &view::Solid) -> Result<SceneMesh, String> {
     } else {
         Vec::new()
     };
+    let uvs = if mesh.uvs.len() == n && mesh.uvs.iter().flatten().all(|x| x.is_finite()) {
+        mesh.uvs.clone()
+    } else {
+        Vec::new()
+    };
     Ok(SceneMesh {
         positions: mesh.vertices.clone(),
         normals,
         triangles,
+        uvs,
+        cutout: None,
     })
 }
 

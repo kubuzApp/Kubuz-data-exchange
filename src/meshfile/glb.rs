@@ -12,6 +12,10 @@
 //! - One `pbrMetallicRoughness` material per colour, metalness, roughness
 //!   and opacity; a part seen through (glass) is `alphaMode: BLEND`. No
 //!   compression.
+//! - A part whose solid has a cutout (perforation drawn by texture) gets
+//!   `TEXCOORD_0` from the solid's own UVs and its material the mask as
+//!   base colour texture with `alphaMode: MASK`, double sided so the
+//!   sheet's back shows through the holes; its tiling texture is left off.
 //! - A part with a texture set gets `TEXCOORD_0` (box-projected metres, see
 //!   [`super::box_uvs`]) and its material the colour, normal and roughness
 //!   images (PNG or JPEG, embedded), tiled with `KHR_texture_transform`:
@@ -233,6 +237,19 @@ pub fn write_glb(scene: &Scene, name: &str) -> Result<Vec<u8>, String> {
         ]);
     }
 
+    let cutout_textures: Vec<Option<usize>> = scene
+        .cutouts
+        .iter()
+        .enumerate()
+        .map(|(c, image)| {
+            scene
+                .materials
+                .iter()
+                .any(|m| m.cutout == Some(c))
+                .then(|| texture_of(&mut b, image))
+        })
+        .collect();
+
     let materials: Vec<Value> = scene
         .materials
         .iter()
@@ -251,7 +268,12 @@ pub fn write_glb(scene: &Scene, name: &str) -> Result<Vec<u8>, String> {
                     "roughnessFactor": m.roughness,
                 },
             });
-            if m.opacity < 1.0 {
+            if let Some(index) = m.cutout.and_then(|c| cutout_textures[c]) {
+                material["pbrMetallicRoughness"]["baseColorTexture"] = json!({ "index": index });
+                material["alphaMode"] = json!("MASK");
+                material["alphaCutoff"] = json!(0.5);
+                material["doubleSided"] = json!(true);
+            } else if m.opacity < 1.0 {
                 material["alphaMode"] = json!("BLEND");
             }
             if let Some(t) = m.texture {
@@ -292,12 +314,17 @@ pub fn write_glb(scene: &Scene, name: &str) -> Result<Vec<u8>, String> {
     }
     let mut uvs_of: HashMap<usize, Vec<[f64; 2]>> = HashMap::new();
     for part in &scene.parts {
-        let uvs = scene.materials[part.material].texture.map(|_| {
-            uvs_of
-                .entry(part.mesh)
-                .or_insert_with(|| box_uvs(&scene.meshes[part.mesh]))
-                .clone()
-        });
+        let look = &scene.materials[part.material];
+        let uvs = if look.cutout.is_some() {
+            Some(scene.meshes[part.mesh].uvs.clone())
+        } else {
+            look.texture.map(|_| {
+                uvs_of
+                    .entry(part.mesh)
+                    .or_insert_with(|| box_uvs(&scene.meshes[part.mesh]))
+                    .clone()
+            })
+        };
         let uvs = uvs.as_deref();
         let (mesh, matrix, position) = if part.is_rotation() {
             let m = &scene.meshes[part.mesh];
@@ -370,7 +397,9 @@ pub fn write_glb(scene: &Scene, name: &str) -> Result<Vec<u8>, String> {
         doc["textures"] = json!(textures);
         doc["samplers"] =
             json!([{ "magFilter": 9729, "minFilter": 9987, "wrapS": 10497, "wrapT": 10497 }]);
-        doc["extensionsUsed"] = json!(["KHR_texture_transform"]);
+        if scene.materials.iter().any(|m| m.texture.is_some()) {
+            doc["extensionsUsed"] = json!(["KHR_texture_transform"]);
+        }
     }
     let mut text = serde_json::to_vec(&doc).map_err(|e| e.to_string())?;
     while !text.len().is_multiple_of(4) {

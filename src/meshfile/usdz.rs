@@ -180,6 +180,8 @@ fn baked(mesh: &SceneMesh, part: &ScenePart) -> SceneMesh {
         } else {
             mesh.triangles.clone()
         },
+        uvs: mesh.uvs.clone(),
+        cutout: mesh.cutout,
     }
 }
 
@@ -267,9 +269,19 @@ fn write_part(
     part: &ScenePart,
     material: &str,
 ) {
-    let uvs = scene.materials[part.material]
-        .texture
-        .map(|_| box_uvs(&scene.meshes[part.mesh]));
+    let look = &scene.materials[part.material];
+    // USD reads st from the bottom of an image, glTF and the mask from the top.
+    let uvs = if look.cutout.is_some() {
+        Some(
+            scene.meshes[part.mesh]
+                .uvs
+                .iter()
+                .map(|uv| [uv[0], 1.0 - uv[1]])
+                .collect(),
+        )
+    } else {
+        look.texture.map(|_| box_uvs(&scene.meshes[part.mesh]))
+    };
     let own;
     let (mesh, matrix) = if part.is_rotation() {
         (&scene.meshes[part.mesh], part.matrix)
@@ -419,15 +431,26 @@ pub fn write_usda(scene: &Scene, name: &str, anchoring: Option<Anchoring>) -> St
                 "                normal3f inputs:normal.connect = <{path}/Normal.outputs:rgb>"
             );
         }
-        if m.opacity < 1.0 {
+        if let Some(c) = m.cutout {
             let _ = writeln!(
                 out,
-                "                float inputs:opacity = {}",
-                number(m.opacity, 6)
+                "                float inputs:opacity.connect = <{path}/Cutout.outputs:a>"
             );
+            let _ = writeln!(out, "                float inputs:opacityThreshold = 0.5");
+            let _ = writeln!(out, "                token outputs:surface");
+            let _ = writeln!(out, "            }}");
+            write_cutout_shaders(&mut out, path, c, m.opacity);
+        } else {
+            if m.opacity < 1.0 {
+                let _ = writeln!(
+                    out,
+                    "                float inputs:opacity = {}",
+                    number(m.opacity, 6)
+                );
+            }
+            let _ = writeln!(out, "                token outputs:surface");
+            let _ = writeln!(out, "            }}");
         }
-        let _ = writeln!(out, "                token outputs:surface");
-        let _ = writeln!(out, "            }}");
         if let Some((t, set)) = set {
             write_texture_shaders(&mut out, path, t, set, m);
         }
@@ -513,6 +536,44 @@ pub fn write_usda(scene: &Scene, name: &str, anchoring: Option<Anchoring>) -> St
     }
     out.push_str("}\n");
     out
+}
+
+/// The zip path of cutout mask `c`.
+pub fn cutout_file(c: usize) -> String {
+    format!("textures/c{}.png", c + 1)
+}
+
+fn write_cutout_shaders(out: &mut String, path: &str, c: usize, opacity: f64) {
+    let pad = "            ";
+    let _ = writeln!(out);
+    let _ = writeln!(out, "{pad}def Shader \"CutoutSt\"");
+    let _ = writeln!(out, "{pad}{{");
+    let _ = writeln!(
+        out,
+        "{pad}    uniform token info:id = \"UsdPrimvarReader_float2\""
+    );
+    let _ = writeln!(out, "{pad}    string inputs:varname = \"st\"");
+    let _ = writeln!(out, "{pad}    float2 outputs:result");
+    let _ = writeln!(out, "{pad}}}");
+    let _ = writeln!(out);
+    let _ = writeln!(out, "{pad}def Shader \"Cutout\"");
+    let _ = writeln!(out, "{pad}{{");
+    let _ = writeln!(out, "{pad}    uniform token info:id = \"UsdUVTexture\"");
+    let _ = writeln!(out, "{pad}    asset inputs:file = @{}@", cutout_file(c));
+    let _ = writeln!(
+        out,
+        "{pad}    float2 inputs:st.connect = <{path}/CutoutSt.outputs:result>"
+    );
+    let _ = writeln!(out, "{pad}    token inputs:wrapS = \"clamp\"");
+    let _ = writeln!(out, "{pad}    token inputs:wrapT = \"clamp\"");
+    let _ = writeln!(out, "{pad}    token inputs:sourceColorSpace = \"raw\"");
+    let _ = writeln!(
+        out,
+        "{pad}    float4 inputs:scale = (1, 1, 1, {})",
+        number(opacity, 6)
+    );
+    let _ = writeln!(out, "{pad}    float outputs:a");
+    let _ = writeln!(out, "{pad}}}");
 }
 
 /// The zip path of one image of texture set `t`.
@@ -619,7 +680,7 @@ fn write_texture_shaders(
     }
 }
 
-fn crc32(data: &[u8]) -> u32 {
+pub(crate) fn crc32(data: &[u8]) -> u32 {
     let mut table = [0u32; 256];
     for (i, slot) in table.iter_mut().enumerate() {
         let mut c = i as u32;
@@ -728,6 +789,12 @@ pub fn write_usdz(
                 names.push(file);
                 datas.push(&image.data);
             }
+        }
+    }
+    for (c, image) in scene.cutouts.iter().enumerate() {
+        if scene.materials.iter().any(|m| m.cutout == Some(c)) {
+            names.push(cutout_file(c));
+            datas.push(&image.data);
         }
     }
     let mut files: Vec<(&str, &[u8])> = vec![(LAYER, layer.as_bytes())];

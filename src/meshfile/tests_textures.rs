@@ -50,6 +50,8 @@ fn box_uvs_are_metres_along_the_strongest_normal_axis() {
         positions: vec![[1000.0, 2000.0, 3000.0]; 3],
         normals: vec![[0.0, 0.0, 1.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]],
         triangles: vec![[0, 1, 2]],
+        uvs: Vec::new(),
+        cutout: None,
     };
     assert_eq!(box_uvs(&mesh), vec![[1.0, -2.0], [-2.0, 3.0], [1.0, 3.0]]);
 }
@@ -101,7 +103,7 @@ fn glb_embeds_the_images_and_tiles_them() {
 }
 
 /// Every stored file of a zip: name and data, each starting on 64 bytes.
-fn zip_files(data: &[u8]) -> Vec<(String, Vec<u8>)> {
+pub(super) fn zip_files(data: &[u8]) -> Vec<(String, Vec<u8>)> {
     let mut files = Vec::new();
     let mut at = 0;
     while data[at..at + 4] == *b"PK\x03\x04" {
