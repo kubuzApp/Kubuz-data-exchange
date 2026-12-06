@@ -200,6 +200,8 @@ impl ScenePart {
             group_name: None,
             arrangement: None,
             texture: None,
+            formed: None,
+            neutral: false,
         };
         p.pose() == Pose::Rotation
     }
@@ -309,6 +311,8 @@ impl Scene {
                     group_name: None,
                     arrangement: None,
                     texture: None,
+                    formed: None,
+                    neutral: false,
                 })
                 .collect();
             &implicit

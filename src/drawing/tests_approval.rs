@@ -178,3 +178,144 @@ fn a_mesh_that_bakes_into_no_faces_is_reported() {
         );
     }
 }
+
+fn overall(out: &super::DrawingsExport) -> Vec<f64> {
+    let mut v: Vec<f64> = out
+        .arrangement
+        .as_ref()
+        .unwrap()
+        .dimensions
+        .iter()
+        .filter(|d| d.kind == "overall")
+        .map(|d| d.value)
+        .collect();
+    v.sort_by(f64::total_cmp);
+    v
+}
+
+#[test]
+fn a_rolled_part_is_drawn_as_made_when_the_view_gives_it_formed() {
+    let formed = view("transition_flat_formed");
+    let mut flat = formed.clone();
+    for p in &mut flat.parts {
+        p.formed = None;
+    }
+    // The flat blank alone draws the unrolled sector.
+    let sector = overall(&write_drawings(&flat, &approval()).unwrap());
+    assert!(sector.iter().any(|&x| x > 800.0), "{sector:?}");
+    let out = write_drawings(&formed, &approval()).unwrap();
+    let made = overall(&out);
+    assert_eq!(made.len(), 3);
+    for (got, want) in made.iter().zip([300.5, 402.9, 402.9]) {
+        assert!((got - want).abs() < 0.1, "{made:?}");
+    }
+    // The parts list still weighs the blank.
+    let kg = crate::pdf::font::encode("3,54");
+    assert!(contents(&out.pdf).contains(kg.trim_matches(['<', '>'])));
+}
+
+#[test]
+fn the_workshop_keeps_the_flat_pattern_of_a_formed_part() {
+    let formed = view("transition_flat_formed");
+    let mut flat = formed.clone();
+    for p in &mut flat.parts {
+        p.formed = None;
+    }
+    let a = write_drawings(&formed, &Meta::default()).unwrap();
+    let b = write_drawings(&flat, &Meta::default()).unwrap();
+    assert_eq!(a.sheets.len(), b.sheets.len());
+    assert!(!a.sheets.is_empty());
+}
+
+#[test]
+fn a_bent_sheet_is_folded_from_its_blank_whatever_formed_says() {
+    let mut v = view("four_down_flat");
+    let mut base = v.clone();
+    // A formed solid far away: a bent sheet keeps its own fold.
+    let far = v.solids[0].id.clone();
+    for p in &mut v.parts {
+        p.formed = Some(crate::view::Formed {
+            solid: far.clone(),
+            position: [5000.0, 0.0, 0.0],
+            matrix: [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]],
+        });
+    }
+    for p in &mut base.parts {
+        p.formed = None;
+    }
+    let a = overall(&write_drawings(&v, &approval()).unwrap());
+    let b = overall(&write_drawings(&base, &approval()).unwrap());
+    assert_eq!(a, b);
+}
+
+#[test]
+fn an_unknown_formed_solid_is_an_error() {
+    let mut v = view("transition_flat_formed");
+    v.parts[0].formed.as_mut().unwrap().solid = "nope".into();
+    let err = write_drawings(&v, &approval()).unwrap_err();
+    assert!(err.contains("unknown formed solid nope"), "{err}");
+}
+
+#[test]
+fn a_plate_placed_by_its_neutral_plane_is_drawn_where_the_app_shows_it() {
+    // Three cabinet plates the app shows flat (18 and 10 mm): 3200 wide
+    // and 460 deep over their outer faces, as the 3D model has them.
+    let neutral = view("cabinet_sides_neutral");
+    let mut skin = neutral.clone();
+    for p in &mut skin.parts {
+        assert!(p.neutral);
+        p.neutral = false;
+    }
+    let sizes = |v: &View| overall(&write_drawings(v, &approval()).unwrap());
+    let got = sizes(&neutral);
+    assert!(
+        (got[0] - 460.0).abs() < 0.1 && (got[2] - 3200.0).abs() < 0.1,
+        "{got:?}"
+    );
+    // Read as folded poses, each plate moves half its thickness.
+    let off = sizes(&skin);
+    assert!(
+        (off[0] - 465.0).abs() < 0.1 && (off[2] - 3209.0).abs() < 0.1,
+        "{off:?}"
+    );
+}
+
+#[test]
+fn a_formed_part_is_placed_by_its_own_pose() {
+    let mut v = view("transition_flat_formed");
+    let mut moved = v.parts[0].clone();
+    moved.id = "Second".into();
+    // Same flat solid and pose, but made 1000 mm further along x (its axis, 300.5 long).
+    moved.formed.as_mut().unwrap().position[0] += 1000.0;
+    v.parts.push(moved);
+    let made = overall(&write_drawings(&v, &approval()).unwrap());
+    assert!(made.iter().any(|&x| (x - 1300.5).abs() < 0.5), "{made:?}");
+}
+
+#[test]
+fn a_formed_matrix_that_shears_is_an_error() {
+    let mut v = view("transition_flat_formed");
+    v.parts[0].formed.as_mut().unwrap().matrix =
+        [[1.0, 0.5, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]];
+    let err = write_drawings(&v, &approval()).unwrap_err();
+    assert!(err.contains("formed matrix"), "{err}");
+}
+
+#[test]
+fn a_formed_mesh_without_faces_is_reported() {
+    let mut v = view("transition_flat_formed");
+    let mut empty = v.solids[0].clone();
+    empty.id = "empty".into();
+    empty.faces.clear();
+    v.solids.push(empty);
+    v.parts[0].formed.as_mut().unwrap().solid = "empty".into();
+    let out = write_drawings(&v, &approval());
+    let reported = match out {
+        Ok(o) => o
+            .skipped
+            .iter()
+            .any(|s| s.message.contains("not in the picture")),
+        Err(e) => e.contains("not in the picture") || e.contains("no part"),
+    };
+    assert!(reported);
+}

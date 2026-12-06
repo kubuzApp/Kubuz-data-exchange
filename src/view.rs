@@ -325,6 +325,29 @@ pub struct Part {
     /// The id of a texture set in the view's `textures` (GLB and USDZ only).
     #[serde(default)]
     pub texture: Option<String>,
+    /// The part as made, for a part whose `solid` is a flat blank the
+    /// drawings cannot form themselves: a rolled shell, a bent tube. Only
+    /// the pictures of the drawings read it; the parts list, the weights
+    /// and the flat patterns keep reading `solid` (0.17.1).
+    #[serde(default)]
+    pub formed: Option<Formed>,
+    /// The pose places the flat solid's neutral plane, not its outer
+    /// skin: a flat part the app shows flat, as its own viewer draws it.
+    /// The drawings then place a flat plate as it is, without the skin
+    /// offset a folded pose needs (0.17.1).
+    #[serde(default)]
+    pub neutral: bool,
+}
+
+/// A part as made: a solid of the view and its own pose, as [`Part`]
+/// places its solid (`matrix` row by row, then `position`).
+#[derive(Clone, Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Formed {
+    pub solid: String,
+    #[serde(default)]
+    pub position: P3,
+    pub matrix: [P3; 3],
 }
 
 /// A part's place in a cabinet's layout:
