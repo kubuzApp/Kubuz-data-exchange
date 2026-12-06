@@ -146,6 +146,10 @@ fn a_mirrored_folded_part_is_no_twin_of_a_part_at_another_scale() {
 #[test]
 fn a_mesh_that_bakes_into_no_faces_is_reported() {
     let mut v = view("mesh_washers");
+    // A second washer shares the first one's group: every id of a group must be reported.
+    let mut second = v.parts.iter().find(|p| p.id == "Washer").unwrap().clone();
+    second.id = "Washer 2".into();
+    v.parts.push(second);
     let mut meshes = Vec::new();
     for s in &mut v.solids {
         if let Some(m) = &mut s.mesh {
