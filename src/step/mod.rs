@@ -80,6 +80,7 @@ pub fn write_step(view: &View, name: &str) -> Result<String, String> {
                 group_name: None,
                 arrangement: None,
                 texture: None,
+                formed: None,
             })
             .collect()
     } else {

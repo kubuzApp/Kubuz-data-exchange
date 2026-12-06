@@ -1,0 +1,948 @@
+{
+ "units": "mm",
+ "solids": [
+  {
+   "curves": [
+    {
+     "kind": "line"
+    },
+    {
+     "axis": [
+      0,
+      0,
+      -1
+     ],
+     "center": [
+      -1.4210854715202004e-14,
+      0,
+      0.8999999999999999
+     ],
+     "kind": "circle",
+     "radius": 318.1251326129389
+    },
+    {
+     "kind": "line"
+    },
+    {
+     "axis": [
+      0,
+      0,
+      1
+     ],
+     "center": [
+      0,
+      0,
+      0.8999999999999999
+     ],
+     "kind": "circle",
+     "radius": 634.3528986297769
+    },
+    {
+     "axis": [
+      0,
+      0,
+      -1
+     ],
+     "center": [
+      2.842170943040401e-14,
+      -2.2737367544323206e-13,
+      -0.6000000000000001
+     ],
+     "kind": "circle",
+     "radius": 634.3528986297772
+    },
+    {
+     "kind": "line"
+    },
+    {
+     "axis": [
+      0,
+      0,
+      1
+     ],
+     "center": [
+      -5.684341886080802e-14,
+      -4.141792368456767e-14,
+      -0.6000000000000001
+     ],
+     "kind": "circle",
+     "radius": 318.12513261293896
+    },
+    {
+     "kind": "line"
+    },
+    {
+     "kind": "line"
+    },
+    {
+     "kind": "line"
+    },
+    {
+     "kind": "line"
+    },
+    {
+     "kind": "line"
+    }
+   ],
+   "edges": [
+    {
+     "curve": 0,
+     "end": 1,
+     "start": 0
+    },
+    {
+     "curve": 1,
+     "end": 2,
+     "start": 1
+    },
+    {
+     "curve": 2,
+     "end": 3,
+     "start": 2
+    },
+    {
+     "curve": 3,
+     "end": 0,
+     "start": 3
+    },
+    {
+     "curve": 4,
+     "end": 5,
+     "start": 4
+    },
+    {
+     "curve": 5,
+     "end": 6,
+     "start": 5
+    },
+    {
+     "curve": 6,
+     "end": 7,
+     "start": 6
+    },
+    {
+     "curve": 7,
+     "end": 4,
+     "start": 7
+    },
+    {
+     "curve": 8,
+     "end": 4,
+     "start": 0
+    },
+    {
+     "curve": 9,
+     "end": 7,
+     "start": 1
+    },
+    {
+     "curve": 10,
+     "end": 6,
+     "start": 2
+    },
+    {
+     "curve": 11,
+     "end": 5,
+     "start": 3
+    }
+   ],
+   "faces": [
+    {
+     "featureId": "Transition",
+     "loops": [
+      [
+       {
+        "edge": 0,
+        "forward": true
+       },
+       {
+        "edge": 1,
+        "forward": true
+       },
+       {
+        "edge": 2,
+        "forward": true
+       },
+       {
+        "edge": 3,
+        "forward": true
+       }
+      ]
+     ],
+     "role": "outerSkin",
+     "sameSense": true,
+     "surface": 0,
+     "zoneId": "Transition"
+    },
+    {
+     "featureId": "Transition",
+     "loops": [
+      [
+       {
+        "edge": 4,
+        "forward": true
+       },
+       {
+        "edge": 5,
+        "forward": true
+       },
+       {
+        "edge": 6,
+        "forward": true
+       },
+       {
+        "edge": 7,
+        "forward": true
+       }
+      ]
+     ],
+     "role": "innerSkin",
+     "sameSense": true,
+     "surface": 1,
+     "zoneId": "Transition"
+    },
+    {
+     "featureId": "Transition",
+     "loops": [
+      [
+       {
+        "edge": 0,
+        "forward": false
+       },
+       {
+        "edge": 8,
+        "forward": true
+       },
+       {
+        "edge": 7,
+        "forward": false
+       },
+       {
+        "edge": 9,
+        "forward": false
+       }
+      ]
+     ],
+     "role": "wall",
+     "sameSense": true,
+     "surface": 2,
+     "zoneId": "Transition"
+    },
+    {
+     "featureId": "Transition",
+     "loops": [
+      [
+       {
+        "edge": 1,
+        "forward": false
+       },
+       {
+        "edge": 9,
+        "forward": true
+       },
+       {
+        "edge": 6,
+        "forward": false
+       },
+       {
+        "edge": 10,
+        "forward": false
+       }
+      ]
+     ],
+     "role": "wall",
+     "sameSense": false,
+     "surface": 3,
+     "zoneId": "Transition"
+    },
+    {
+     "featureId": "Transition",
+     "loops": [
+      [
+       {
+        "edge": 2,
+        "forward": false
+       },
+       {
+        "edge": 10,
+        "forward": true
+       },
+       {
+        "edge": 5,
+        "forward": false
+       },
+       {
+        "edge": 11,
+        "forward": false
+       }
+      ]
+     ],
+     "role": "wall",
+     "sameSense": true,
+     "surface": 4,
+     "zoneId": "Transition"
+    },
+    {
+     "featureId": "Transition",
+     "loops": [
+      [
+       {
+        "edge": 3,
+        "forward": false
+       },
+       {
+        "edge": 11,
+        "forward": true
+       },
+       {
+        "edge": 4,
+        "forward": false
+       },
+       {
+        "edge": 8,
+        "forward": false
+       }
+      ]
+     ],
+     "role": "wall",
+     "sameSense": true,
+     "surface": 5,
+     "zoneId": "Transition"
+    }
+   ],
+   "id": "0:solid-0",
+   "surfaces": [
+    {
+     "kind": "plane",
+     "normal": [
+      0,
+      0,
+      1
+     ],
+     "origin": [
+      -191.3343801146237,
+      436.11323642736716,
+      0.8999999999999999
+     ]
+    },
+    {
+     "kind": "plane",
+     "normal": [
+      0,
+      0,
+      -1
+     ],
+     "origin": [
+      -191.3343801146237,
+      436.11323642736716,
+      -0.6000000000000001
+     ]
+    },
+    {
+     "kind": "plane",
+     "normal": [
+      -0.9157436084802799,
+      -0.4017631684556408,
+      0
+     ],
+     "origin": [
+      -191.3352958582322,
+      436.1128346641987,
+      0.1499999999999999
+     ]
+    },
+    {
+     "axis": [
+      0,
+      0,
+      -1
+     ],
+     "kind": "cylinder",
+     "origin": [
+      -1.4210854715202004e-14,
+      0,
+      0.8999999999999999
+     ],
+     "radius": 318.1251326129389
+    },
+    {
+     "kind": "plane",
+     "normal": [
+      0,
+      -1,
+      0
+     ],
+     "origin": [
+      476.2390156213579,
+      0,
+      0.1499999999999999
+     ]
+    },
+    {
+     "axis": [
+      0,
+      0,
+      1
+     ],
+     "kind": "cylinder",
+     "origin": [
+      0,
+      0,
+      0.8999999999999999
+     ],
+     "radius": 634.3528986297769
+    }
+   ],
+   "vertices": [
+    [
+     -254.85963047251911,
+     580.9046124411572,
+     0.8999999999999999
+    ],
+    [
+     -127.81096124394526,
+     291.3210568872403,
+     0.8999999999999999
+    ],
+    [
+     318.1251326129389,
+     0,
+     0.8999999999999999
+    ],
+    [
+     634.3528986297769,
+     0,
+     0.8999999999999999
+    ],
+    [
+     -254.85963047251911,
+     580.9046124411572,
+     -0.6000000000000001
+    ],
+    [
+     634.3528986297769,
+     0,
+     -0.6000000000000001
+    ],
+    [
+     318.1251326129389,
+     0,
+     -0.6000000000000001
+    ],
+    [
+     -127.81096124394526,
+     291.3210568872403,
+     -0.6000000000000001
+    ]
+   ]
+  },
+  {
+   "curves": [
+    {
+     "kind": "line"
+    },
+    {
+     "axis": [
+      -1,
+      0,
+      0
+     ],
+     "center": [
+      300.28460498941513,
+      1.4210854715202004e-14,
+      -2.3203661214665772e-14
+     ],
+     "kind": "circle",
+     "radius": 101.45381496824544
+    },
+    {
+     "kind": "line"
+    },
+    {
+     "axis": [
+      1,
+      0,
+      0
+     ],
+     "center": [
+      0.28460498941515405,
+      0,
+      -4.5852210917018965e-14
+     ],
+     "kind": "circle",
+     "radius": 201.45381496824547
+    },
+    {
+     "axis": [
+      -1,
+      0,
+      0
+     ],
+     "center": [
+      -0.18973665961010275,
+      2.842170943040401e-14,
+      -4.5630166312093934e-14
+     ],
+     "kind": "circle",
+     "radius": 200.03079002116965
+    },
+    {
+     "kind": "line"
+    },
+    {
+     "axis": [
+      1,
+      0,
+      0
+     ],
+     "center": [
+      299.8102633403899,
+      0,
+      -2.2815083156046967e-14
+     ],
+     "kind": "circle",
+     "radius": 100.03079002116968
+    },
+    {
+     "kind": "line"
+    },
+    {
+     "kind": "line"
+    },
+    {
+     "kind": "line"
+    },
+    {
+     "kind": "line"
+    },
+    {
+     "kind": "line"
+    }
+   ],
+   "edges": [
+    {
+     "curve": 0,
+     "end": 1,
+     "start": 0
+    },
+    {
+     "curve": 1,
+     "end": 2,
+     "start": 1
+    },
+    {
+     "curve": 2,
+     "end": 3,
+     "start": 2
+    },
+    {
+     "curve": 3,
+     "end": 0,
+     "start": 3
+    },
+    {
+     "curve": 4,
+     "end": 5,
+     "start": 4
+    },
+    {
+     "curve": 5,
+     "end": 6,
+     "start": 5
+    },
+    {
+     "curve": 6,
+     "end": 7,
+     "start": 6
+    },
+    {
+     "curve": 7,
+     "end": 4,
+     "start": 7
+    },
+    {
+     "curve": 8,
+     "end": 4,
+     "start": 0
+    },
+    {
+     "curve": 9,
+     "end": 7,
+     "start": 1
+    },
+    {
+     "curve": 10,
+     "end": 6,
+     "start": 2
+    },
+    {
+     "curve": 11,
+     "end": 5,
+     "start": 3
+    }
+   ],
+   "faces": [
+    {
+     "featureId": "Transition",
+     "loops": [
+      [
+       {
+        "edge": 0,
+        "forward": true
+       },
+       {
+        "edge": 1,
+        "forward": true
+       },
+       {
+        "edge": 2,
+        "forward": true
+       },
+       {
+        "edge": 3,
+        "forward": true
+       }
+      ]
+     ],
+     "role": "outerSkin",
+     "sameSense": true,
+     "surface": 0,
+     "zoneId": "Transition"
+    },
+    {
+     "featureId": "Transition",
+     "loops": [
+      [
+       {
+        "edge": 4,
+        "forward": true
+       },
+       {
+        "edge": 5,
+        "forward": true
+       },
+       {
+        "edge": 6,
+        "forward": true
+       },
+       {
+        "edge": 7,
+        "forward": true
+       }
+      ]
+     ],
+     "role": "innerSkin",
+     "sameSense": false,
+     "surface": 1,
+     "zoneId": "Transition"
+    },
+    {
+     "featureId": "Transition",
+     "loops": [
+      [
+       {
+        "edge": 0,
+        "forward": false
+       },
+       {
+        "edge": 8,
+        "forward": true
+       },
+       {
+        "edge": 7,
+        "forward": false
+       },
+       {
+        "edge": 9,
+        "forward": false
+       }
+      ]
+     ],
+     "role": "wall",
+     "sameSense": true,
+     "surface": 2,
+     "zoneId": "Transition"
+    },
+    {
+     "featureId": "Transition",
+     "loops": [
+      [
+       {
+        "edge": 1,
+        "forward": false
+       },
+       {
+        "edge": 9,
+        "forward": true
+       },
+       {
+        "edge": 6,
+        "forward": false
+       },
+       {
+        "edge": 10,
+        "forward": false
+       }
+      ]
+     ],
+     "role": "wall",
+     "sameSense": false,
+     "surface": 3,
+     "zoneId": "Transition"
+    },
+    {
+     "featureId": "Transition",
+     "loops": [
+      [
+       {
+        "edge": 2,
+        "forward": false
+       },
+       {
+        "edge": 10,
+        "forward": true
+       },
+       {
+        "edge": 5,
+        "forward": false
+       },
+       {
+        "edge": 11,
+        "forward": false
+       }
+      ]
+     ],
+     "role": "wall",
+     "sameSense": true,
+     "surface": 4,
+     "zoneId": "Transition"
+    },
+    {
+     "featureId": "Transition",
+     "loops": [
+      [
+       {
+        "edge": 3,
+        "forward": false
+       },
+       {
+        "edge": 11,
+        "forward": true
+       },
+       {
+        "edge": 4,
+        "forward": false
+       },
+       {
+        "edge": 8,
+        "forward": false
+       }
+      ]
+     ],
+     "role": "wall",
+     "sameSense": true,
+     "surface": 5,
+     "zoneId": "Transition"
+    }
+   ],
+   "id": "formed:0:solid-0",
+   "surfaces": [
+    {
+     "axis": [
+      1,
+      -1.4210854715202006e-16,
+      5.551115123125784e-17
+     ],
+     "kind": "cone",
+     "origin": [
+      0.2846049894151901,
+      2.842170943040401e-14,
+      -1.3433698597964394e-14
+     ],
+     "radius": 201.45381496824544,
+     "semiAngleDeg": -18.43494882292201
+    },
+    {
+     "axis": [
+      1,
+      0,
+      -1.6967908559687811e-16
+     ],
+     "kind": "cone",
+     "origin": [
+      -0.18973665961006675,
+      0,
+      4.851674617611934e-14
+     ],
+     "radius": 200.03079002116965,
+     "semiAngleDeg": -18.43494882292201
+    },
+    {
+     "kind": "plane",
+     "normal": [
+      1.1853943752507947e-17,
+      -0.0042372754557951755,
+      -0.99999102270806
+     ],
+     "origin": [
+      150.04743416490248,
+      150.7409492370504,
+      -0.6387366585108818
+     ]
+    },
+    {
+     "axis": [
+      -1,
+      0,
+      0
+     ],
+     "kind": "cone",
+     "origin": [
+      300.28460498941513,
+      1.4210854715202004e-14,
+      -2.3203661214665772e-14
+     ],
+     "radius": 101.45381496824544,
+     "semiAngleDeg": -71.56505117707867
+    },
+    {
+     "kind": "plane",
+     "normal": [
+      -2.0238440553062805e-18,
+      0.00423727545579475,
+      -0.99999102270806
+     ],
+     "origin": [
+      150.04743416490248,
+      150.7409492370504,
+      0.6387366585108131
+     ]
+    },
+    {
+     "axis": [
+      -1,
+      0,
+      0
+     ],
+     "kind": "cone",
+     "origin": [
+      0.28460498941515405,
+      0,
+      -4.5852210917018965e-14
+     ],
+     "radius": 201.45381496824547,
+     "semiAngleDeg": -71.56505117707856
+    }
+   ],
+   "vertices": [
+    [
+     0.28460498941515405,
+     201.45200645853606,
+     -0.8536153056412565
+    ],
+    [
+     300.28460498941513,
+     101.45290418773006,
+     -0.42988776006173535
+    ],
+    [
+     300.28460498941513,
+     101.45290418773006,
+     0.42988776006168905
+    ],
+    [
+     0.28460498941515405,
+     201.45200645853606,
+     0.8536153056411647
+    ],
+    [
+     -0.18973665961010275,
+     200.02899428637065,
+     -0.847585556960028
+    ],
+    [
+     -0.18973665961010275,
+     200.02899428637065,
+     0.8475855569599368
+    ],
+    [
+     299.8102633403899,
+     100.02989201556467,
+     0.42385801138046125
+    ],
+    [
+     299.8102633403899,
+     100.02989201556467,
+     -0.4238580113805069
+    ]
+   ]
+  }
+ ],
+ "parts": [
+  {
+   "id": "TransitionBody:transition",
+   "solid": "0:solid-0",
+   "material": "304",
+   "thickness": 1.5,
+   "color": "#909293",
+   "position": [
+    0,
+    0,
+    0
+   ],
+   "matrix": [
+    [
+     1,
+     0,
+     0
+    ],
+    [
+     0,
+     1,
+     0
+    ],
+    [
+     0,
+     0,
+     1
+    ]
+   ],
+   "group": "transition-body",
+   "groupName": {
+    "nl": "Overgangsstuk",
+    "fr": "Pi\u00e8ce de transition",
+    "en": "Transition"
+   },
+   "name": {
+    "nl": "Mantel",
+    "fr": "Virole",
+    "en": "Shell"
+   },
+   "formed": {
+    "solid": "formed:0:solid-0",
+    "position": [
+     0,
+     0,
+     0
+    ],
+    "matrix": [
+     [
+      1,
+      0,
+      0
+     ],
+     [
+      0,
+      1,
+      0
+     ],
+     [
+      0,
+      0,
+      1
+     ]
+    ]
+   }
+  }
+ ]
+}

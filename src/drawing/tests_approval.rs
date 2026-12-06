@@ -178,3 +178,80 @@ fn a_mesh_that_bakes_into_no_faces_is_reported() {
         );
     }
 }
+
+fn overall(out: &super::DrawingsExport) -> Vec<f64> {
+    let mut v: Vec<f64> = out
+        .arrangement
+        .as_ref()
+        .unwrap()
+        .dimensions
+        .iter()
+        .filter(|d| d.kind == "overall")
+        .map(|d| d.value)
+        .collect();
+    v.sort_by(f64::total_cmp);
+    v
+}
+
+#[test]
+fn a_rolled_part_is_drawn_as_made_when_the_view_gives_it_formed() {
+    let formed = view("transition_flat_formed");
+    let mut flat = formed.clone();
+    for p in &mut flat.parts {
+        p.formed = None;
+    }
+    // The flat blank alone draws the unrolled sector.
+    let sector = overall(&write_drawings(&flat, &approval()).unwrap());
+    assert!(sector.iter().any(|&x| x > 800.0), "{sector:?}");
+    let out = write_drawings(&formed, &approval()).unwrap();
+    let made = overall(&out);
+    assert_eq!(made.len(), 3);
+    for (got, want) in made.iter().zip([300.5, 402.9, 402.9]) {
+        assert!((got - want).abs() < 0.1, "{made:?}");
+    }
+    // The parts list still weighs the blank.
+    let kg = crate::pdf::font::encode("3,54");
+    assert!(contents(&out.pdf).contains(kg.trim_matches(['<', '>'])));
+}
+
+#[test]
+fn the_workshop_keeps_the_flat_pattern_of_a_formed_part() {
+    let formed = view("transition_flat_formed");
+    let mut flat = formed.clone();
+    for p in &mut flat.parts {
+        p.formed = None;
+    }
+    let a = write_drawings(&formed, &Meta::default()).unwrap();
+    let b = write_drawings(&flat, &Meta::default()).unwrap();
+    assert_eq!(a.sheets.len(), b.sheets.len());
+    assert!(!a.sheets.is_empty());
+}
+
+#[test]
+fn a_bent_sheet_is_folded_from_its_blank_whatever_formed_says() {
+    let mut v = view("four_down_flat");
+    let mut base = v.clone();
+    // A formed solid far away: a bent sheet keeps its own fold.
+    let far = v.solids[0].id.clone();
+    for p in &mut v.parts {
+        p.formed = Some(crate::view::Formed {
+            solid: far.clone(),
+            position: [5000.0, 0.0, 0.0],
+            matrix: [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]],
+        });
+    }
+    for p in &mut base.parts {
+        p.formed = None;
+    }
+    let a = overall(&write_drawings(&v, &approval()).unwrap());
+    let b = overall(&write_drawings(&base, &approval()).unwrap());
+    assert_eq!(a, b);
+}
+
+#[test]
+fn an_unknown_formed_solid_is_an_error() {
+    let mut v = view("transition_flat_formed");
+    v.parts[0].formed.as_mut().unwrap().solid = "nope".into();
+    let err = write_drawings(&v, &approval()).unwrap_err();
+    assert!(err.contains("unknown formed solid nope"), "{err}");
+}

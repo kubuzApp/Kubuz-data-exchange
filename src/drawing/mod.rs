@@ -217,6 +217,7 @@ pub fn write_drawings(view: &View, meta: &Meta) -> Result<DrawingsExport, String
         matrix: [P3; 3],
         position: P3,
         tag: Option<crate::view::Arrangement>,
+        formed: Option<crate::view::Formed>,
     }
     let parts: Vec<PartRef> = if view.parts.is_empty() {
         view.solids
@@ -234,6 +235,7 @@ pub fn write_drawings(view: &View, meta: &Meta) -> Result<DrawingsExport, String
                 matrix: [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]],
                 position: [0.0; 3],
                 tag: None,
+                formed: None,
             })
             .collect()
     } else {
@@ -264,6 +266,7 @@ pub fn write_drawings(view: &View, meta: &Meta) -> Result<DrawingsExport, String
                 matrix: p.rows(),
                 position: p.position,
                 tag: p.arrangement,
+                formed: p.formed.clone(),
             });
         }
         v
@@ -293,9 +296,16 @@ pub fn write_drawings(view: &View, meta: &Meta) -> Result<DrawingsExport, String
         scale: f64,
         material: String,
         thickness: f64,
-        /// Instances: placement and layout tag of each part.
-        placed: Vec<([P3; 3], P3, Option<crate::view::Arrangement>)>,
+        /// Instances: placement and layout tag of each part, and the
+        /// part as made when the view gives it (solid index and pose).
+        placed: Vec<Placed>,
     }
+    type Placed = (
+        [P3; 3],
+        P3,
+        Option<crate::view::Arrangement>,
+        Option<(usize, [P3; 3], P3)>,
+    );
     let mut groups: Vec<Group> = Vec::new();
     // The sub-assemblies in the view's order: key and name.
     let mut assemblies: Vec<(String, String)> = Vec::new();
@@ -309,6 +319,18 @@ pub fn write_drawings(view: &View, meta: &Meta) -> Result<DrawingsExport, String
                 assemblies.len() - 1
             }
         };
+        let formed = match &p.formed {
+            Some(f) => match view.solids.iter().position(|s| s.id == f.solid) {
+                Some(i) => Some((i, f.matrix, f.position)),
+                None => {
+                    return Err(format!(
+                        "part {} points at unknown formed solid {}",
+                        p.id, f.solid
+                    ))
+                }
+            },
+            None => None,
+        };
         let key = (
             p.group.clone(),
             p.solid.clone(),
@@ -317,7 +339,7 @@ pub fn write_drawings(view: &View, meta: &Meta) -> Result<DrawingsExport, String
         );
         if let Some(&i) = by_blank.get(&key) {
             groups[i].part_ids.push(p.id);
-            groups[i].placed.push((p.matrix, p.position, p.tag));
+            groups[i].placed.push((p.matrix, p.position, p.tag, formed));
             continue;
         }
         let Some(si) = view.solids.iter().position(|s| s.id == p.solid) else {
@@ -350,7 +372,7 @@ pub fn write_drawings(view: &View, meta: &Meta) -> Result<DrawingsExport, String
                 scale,
                 material: p.material,
                 thickness: p.thickness,
-                placed: vec![(p.matrix, p.position, p.tag)],
+                placed: vec![(p.matrix, p.position, p.tag, formed)],
             });
             continue;
         }
@@ -367,7 +389,7 @@ pub fn write_drawings(view: &View, meta: &Meta) -> Result<DrawingsExport, String
                     scale: p.scale,
                     material: p.material,
                     thickness: p.thickness,
-                    placed: vec![(p.matrix, p.position, p.tag)],
+                    placed: vec![(p.matrix, p.position, p.tag, formed)],
                 });
             }
             // The approval drawing shows the part as its solid: the
@@ -384,7 +406,7 @@ pub fn write_drawings(view: &View, meta: &Meta) -> Result<DrawingsExport, String
                     scale: p.scale,
                     material: p.material,
                     thickness: p.thickness,
-                    placed: vec![(p.matrix, p.position, p.tag)],
+                    placed: vec![(p.matrix, p.position, p.tag, formed)],
                 });
             }
             Err(message) => skipped.push(Skipped {
@@ -511,30 +533,46 @@ pub fn write_drawings(view: &View, meta: &Meta) -> Result<DrawingsExport, String
     }
 
     // The assembly picture: every part placed as the view places it, a
-    // sheet part folded from its blank, anything else as its solid.
+    // sheet part folded from its blank, a part the view gives as made
+    // (rolled, a bent tube) as that, anything else as its solid.
     let mut instances = Vec::new();
     for (k, &gi) in order.iter().enumerate() {
         let g = &groups[gi];
-        for (m, p, tag) in &g.placed {
-            instances.push(assembly::Instance {
-                row: k,
-                // A plate without bends is its solid, thickness and
-                // holes included; a bent part is its blank folded.
-                shape: match &g.blank {
-                    Some(b) if !b.bends.is_empty() => assembly::Shape::Blank {
+        for (m, p, tag, formed) in &g.placed {
+            let bent = g.blank.as_ref().is_some_and(|b| !b.bends.is_empty());
+            let (shape, matrix, position) = match (&g.blank, formed) {
+                (Some(b), _) if bent => (
+                    assembly::Shape::Blank {
                         blank: b,
                         thickness: g.thickness,
                     },
-                    Some(b) => assembly::Shape::Plate {
+                    *m,
+                    *p,
+                ),
+                (_, Some((fi, fm, fp))) => (assembly::Shape::Solid(&view.solids[*fi]), *fm, *fp),
+                // A plate without bends is its solid, thickness and
+                // holes included.
+                (Some(b), None) => (
+                    assembly::Shape::Plate {
                         solid: &view.solids[g.solid],
                         blank: b,
                     },
-                    None => assembly::Shape::Solid(
+                    *m,
+                    *p,
+                ),
+                (None, None) => (
+                    assembly::Shape::Solid(
                         baked[g.solid].as_ref().unwrap_or(&view.solids[g.solid]),
                     ),
-                },
-                matrix: *m,
-                position: *p,
+                    *m,
+                    *p,
+                ),
+            };
+            instances.push(assembly::Instance {
+                row: k,
+                shape,
+                matrix,
+                position,
                 tag: *tag,
             });
         }
