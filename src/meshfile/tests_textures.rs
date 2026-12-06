@@ -166,3 +166,15 @@ fn a_bad_texture_is_an_error() {
     v["textures"][0]["normal"]["data"] = json!(b64(JPG));
     assert!(run(&v, "glb").unwrap_err().contains("not a image/png"));
 }
+
+#[test]
+fn a_set_without_images_is_a_plain_look() {
+    let mut v = textured();
+    v["textures"] = json!([{ "id": "oak", "urls": { "baseColor": "/oak.jpg" } }]);
+    let out = run(&v, "glb").unwrap();
+    let data = &out.files[0].data;
+    let len = u32::from_le_bytes(data[12..16].try_into().unwrap()) as usize;
+    let doc: Value = serde_json::from_slice(&data[20..20 + len]).unwrap();
+    assert!(doc["images"].is_null());
+    assert!(doc["meshes"][0]["primitives"][0]["attributes"]["TEXCOORD_0"].is_null());
+}
