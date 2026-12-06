@@ -26,10 +26,13 @@ fn centre(b: [f64; 6]) -> P3 {
 /// units that can be drawn, more than [`MAX_UNITS`], or all of them on
 /// one centre.
 pub fn spread<'a>(instances: &[Instance<'a>], units: &[usize]) -> Option<Vec<Instance<'a>>> {
-    let n = units.iter().max().map_or(0, |m| m + 1);
-    if instances.len() < 2 || n > MAX_UNITS {
+    let mut distinct = units.to_vec();
+    distinct.sort_unstable();
+    distinct.dedup();
+    if instances.len() < 2 || distinct.len() > MAX_UNITS {
         return None;
     }
+    let n = distinct.last().map_or(0, |m| m + 1);
     let mut boxes: Vec<Option<[f64; 6]>> = vec![None; n];
     for (inst, &u) in instances.iter().zip(units) {
         let Some((sc, _, _)) = assembly::scene(std::slice::from_ref(inst)) else {

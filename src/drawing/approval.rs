@@ -35,6 +35,11 @@ fn shown_rows(iso: &Iso, owner_row: &[usize]) -> Vec<usize> {
     rows
 }
 
+/// Whether the exploded picture shows at least the rows the whole one does.
+pub fn shows_as_much(apart: (&Iso, &[usize]), whole: (&Iso, &[usize])) -> bool {
+    shown_rows(apart.0, apart.1).len() >= shown_rows(whole.0, whole.1).len()
+}
+
 pub fn write(input: Input) -> Result<DrawingsExport, String> {
     let Input {
         meta,
@@ -48,11 +53,7 @@ pub fn write(input: Input) -> Result<DrawingsExport, String> {
     } = input;
     // The exploded view only where it names at least the parts the
     // assembly names: a stair's flights spread apart get too small.
-    let exploded = exploded.filter(|&(ex, ex_owner)| {
-        iso.is_some_and(|(iso, owner)| {
-            shown_rows(ex, ex_owner).len() >= shown_rows(iso, owner).len()
-        })
-    });
+    let exploded = exploded.filter(|&ex| iso.is_some_and(|whole| shows_as_much(ex, whole)));
     let bom = lists::bom_table_customer(rows, lang);
     let bom_notes = [lang.t("approval_note"), lang.t("approval_balloon_note")];
     let capacity = |paper: sheet::Paper| {

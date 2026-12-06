@@ -1,5 +1,7 @@
+use super::approval::shows_as_much;
 use super::assembly::{Instance, Shape};
 use super::exploded::{spread, MAX_UNITS, SPREAD};
+use super::iso::Iso;
 use super::{write_drawings, Meta};
 use crate::view::View;
 
@@ -98,4 +100,54 @@ fn nothing_to_spread_gives_no_view() {
     let gap = |a: usize, b: usize| moved[b].position[0] - moved[a].position[0];
     assert!((gap(0, 1) - 100.0).abs() < 1e-6);
     assert!(gap(MAX_UNITS / 2, MAX_UNITS / 2 + 1) > 100.0);
+}
+
+#[test]
+fn the_exploded_view_comes_before_the_parts_list_overflow() {
+    let out = write_drawings(&view("kernelmesh_balustrade"), &approval()).unwrap();
+    let order: Vec<(&str, usize)> = out
+        .lists
+        .iter()
+        .map(|l| (l.kind.as_str(), l.page))
+        .collect();
+    let kinds: Vec<&str> = order.iter().map(|o| o.0).collect();
+    assert_eq!(
+        kinds,
+        ["arrangement", "assembly", "exploded", "bom"],
+        "{order:?}"
+    );
+    for (k, (_, page)) in order.iter().enumerate() {
+        assert_eq!(*page, k, "{order:?}");
+    }
+    // A page left out or numbered twice fails in the writer itself: every
+    // reserved page must be filled.
+}
+
+fn picture(owners: &[usize]) -> Iso {
+    Iso {
+        polylines: owners
+            .iter()
+            .map(|_| vec![[0.0, 0.0], [1.0, 1.0]])
+            .collect(),
+        owner: owners.to_vec(),
+        thin: vec![false; owners.len()],
+        bbox: [0.0, 0.0, 1.0, 1.0],
+    }
+}
+
+#[test]
+fn an_exploded_view_that_shows_fewer_rows_is_left_out() {
+    let rows = [0, 1, 2];
+    let (whole, apart) = (picture(&[0, 1, 2]), picture(&[0, 1]));
+    assert!(!shows_as_much((&apart, &rows), (&whole, &rows)));
+    assert!(shows_as_much((&whole, &rows), (&apart, &rows)));
+    assert!(shows_as_much((&whole, &rows), (&whole, &rows)));
+}
+
+#[test]
+fn the_unit_limit_counts_units_not_their_numbers() {
+    let v = view("frame_cabinet");
+    let shape = Shape::Solid(&v.solids[0]);
+    let two = [at(shape, 0.0), at(shape, 1000.0)];
+    assert!(spread(&two, &[0, 10 * MAX_UNITS]).is_some());
 }
