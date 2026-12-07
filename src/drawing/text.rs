@@ -319,6 +319,7 @@ const LABELS: &[(&str, [&str; 3])] = &[
     ("route_bar", ["zagen", "saw", "scier"]),
     ("route_plate", ["plaat", "plate", "tôle"]),
     ("through", ["door", "through", "traversant"]),
+    ("depth", ["diep", "deep", "prof."]),
     ("route_other", ["overig", "other", "autre"]),
     ("plate", ["Plaat", "Plate", "Tôle"]),
     ("bought_parts", ["Aankoopdelen", "Bought parts", "Pièces achetées"]),

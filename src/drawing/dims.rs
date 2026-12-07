@@ -446,13 +446,18 @@ pub fn layout(f: &Features, blank_bends: &[BendLine], s: f64, lang: Lang) -> Lay
     }
     // The holes' centre crosses and the centre lines over the view, as
     // drawn: a cross 2 mm past its hole, a line 3 mm past each end.
-    let crosses = f.circles.iter().map(|ci| (ci.c, ci.r)).chain(
-        f.patterns
-            .iter()
-            .filter(|p| p.count() <= MARKED_HOLES)
-            .filter_map(|p| p.circle.map(|r| (p, r)))
-            .flat_map(|(p, r)| p.centres.iter().map(move |c| (*c, r))),
-    );
+    let crosses = f
+        .circles
+        .iter()
+        .map(|ci| (ci.c, ci.r))
+        .chain(f.pockets.iter().map(|p| (p.c, p.r)))
+        .chain(
+            f.patterns
+                .iter()
+                .filter(|p| p.count() <= MARKED_HOLES)
+                .filter_map(|p| p.circle.map(|r| (p, r)))
+                .flat_map(|(p, r)| p.centres.iter().map(move |c| (*c, r))),
+        );
     for (c, r) in crosses {
         let (cc, e) = ([c[0] * s, c[1] * s], (r * s + 2.0).max(2.0));
         sample_line([cc[0] - e, cc[1]], [cc[0] + e, cc[1]], &mut obstacles);
@@ -874,6 +879,37 @@ pub fn layout(f: &Features, blank_bends: &[BendLine], s: f64, lang: Lang) -> Lay
             }
         })
         .collect();
+    // Blind bores of one size and depth share a callout.
+    type PocketGroup = (f64, f64, Vec<(P2, P2)>);
+    let mut pockets: Vec<PocketGroup> = Vec::new();
+    for p in &f.pockets {
+        let d = (p.r * 20.0).round() / 10.0;
+        let m = ([p.c[0] + p.r, p.c[1]], p.c);
+        match pockets
+            .iter_mut()
+            .find(|g| (g.0 - d).abs() < 1e-9 && (g.1 - p.depth).abs() < 1e-6)
+        {
+            Some(g) => g.2.push(m),
+            None => pockets.push((d, p.depth, vec![m])),
+        }
+    }
+    for (d, depth, members) in pockets {
+        let n = members.len();
+        let head = if n > 1 {
+            format!("{n} × ⌀{}", text::mm(d))
+        } else {
+            format!("⌀{}", text::mm(d))
+        };
+        requests.push(Request {
+            kind: "diameter",
+            value: d,
+            count: n,
+            text: format!("{head} {} {}", lang.t("depth"), text::mm(depth)),
+            note: None,
+            members,
+            dirs: None,
+        });
+    }
     // Slots of one size share a callout; the leader lands on the far
     // end of the one nearest the top right.
     // Width, length between the end centres, and each slot's end centres
@@ -2027,13 +2063,18 @@ pub fn draw(lo: &Layout, f: &Features, c: &mut Content, o: P2) {
 
     // Centre marks on holes, the holes of a field included when there
     // are few enough for the marks to read.
-    let marks = f.circles.iter().map(|ci| (ci.c, ci.r)).chain(
-        f.patterns
-            .iter()
-            .filter(|p| p.count() <= MARKED_HOLES)
-            .filter_map(|p| p.circle.map(|r| (p, r)))
-            .flat_map(|(p, r)| p.centres.iter().map(move |c| (*c, r))),
-    );
+    let marks = f
+        .circles
+        .iter()
+        .map(|ci| (ci.c, ci.r))
+        .chain(f.pockets.iter().map(|p| (p.c, p.r)))
+        .chain(
+            f.patterns
+                .iter()
+                .filter(|p| p.count() <= MARKED_HOLES)
+                .filter_map(|p| p.circle.map(|r| (p, r)))
+                .flat_map(|(p, r)| p.centres.iter().map(move |c| (*c, r))),
+        );
     for (centre, r) in marks {
         let cc = pm(centre);
         let e = (r * s + 2.0).max(2.0);

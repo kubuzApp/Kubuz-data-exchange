@@ -245,3 +245,21 @@ fn a_sharp_cornered_box_section_has_its_wall() {
     let w = super::bar::hollow_wall(s).expect("a box section has a wall");
     assert!((w - 2.0).abs() < 1e-6, "{w}");
 }
+
+#[test]
+fn a_blind_hole_is_located_and_called_out_with_its_depth() {
+    let s = &solids("mill_plate_flat")[0];
+    let blank = crate::dxf::blank::flat_blank(s, false, 1.0).unwrap();
+    let f = super::features::features(&blank);
+    assert_eq!(f.pockets.len(), 1);
+    assert!(f
+        .xs
+        .iter()
+        .any(|o| o.sources.iter().any(|t| t == "circle:pocket0")));
+    let lo = super::dims::layout(&f, &blank.bends, 1.0, super::text::Lang::Nl);
+    assert!(
+        lo.callouts.iter().any(|c| c.text.contains("diep")),
+        "{:?}",
+        lo.callouts.iter().map(|c| &c.text).collect::<Vec<_>>()
+    );
+}

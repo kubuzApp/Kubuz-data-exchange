@@ -98,6 +98,8 @@ struct Run {
     /// For a run that climbs (balusters along a flight), where the last
     /// part's extension line starts.
     edge_last: f64,
+    /// Each part's scene object and the point its extension line ends on.
+    ends: Vec<(usize, [f64; 3])>,
 }
 
 /// The three views and the runs, ready to lay out.
@@ -122,6 +124,21 @@ const ROW: f64 = D;
 /// Equal spaces are equal within this, and centres on one line within
 /// ten times this.
 const SAME: f64 = 0.05;
+
+/// Whether a visible line of object `obj` passes within `tol` of `q`.
+fn lands(view: &Iso, obj: usize, q: [f64; 2], tol: f64) -> bool {
+    view.polylines.iter().zip(&view.owner).any(|(pl, &o)| {
+        o == obj
+            && pl.windows(2).any(|w| {
+                let (a, b) = (w[0], w[1]);
+                let ab = [b[0] - a[0], b[1] - a[1]];
+                let l2 = (ab[0] * ab[0] + ab[1] * ab[1]).max(1e-12);
+                let t = (((q[0] - a[0]) * ab[0] + (q[1] - a[1]) * ab[1]) / l2).clamp(0.0, 1.0);
+                let d = [a[0] + ab[0] * t - q[0], a[1] + ab[1] * t - q[1]];
+                d[0].hypot(d[1]) <= tol
+            })
+    })
+}
 
 /// The runs: for every row, the groups of three or more parts whose
 /// centres stand on one line along an axis at one pitch (an L-shaped
@@ -191,6 +208,18 @@ fn runs(
                 for &i in &line {
                     taken[i] = true;
                 }
+                let ends = line
+                    .iter()
+                    .map(|&i| {
+                        let (b, mut p) = (bounds[i], centres[i]);
+                        match axis {
+                            0 => p[2] = b[5],
+                            2 => p[0] = b[0],
+                            _ => p[2] = b[2],
+                        }
+                        (objs[i], p)
+                    })
+                    .collect();
                 out.push(Run {
                     pos: row.pos,
                     axis,
@@ -200,6 +229,7 @@ fn runs(
                     pitch,
                     edge,
                     edge_last: edge,
+                    ends,
                 });
             }
         }
@@ -262,6 +292,7 @@ fn runs(
                             pitch,
                             edge: edge_of(line[a]),
                             edge_last: edge_of(line[b]),
+                            ends: Vec::new(),
                         });
                     }
                     a = b;
@@ -330,6 +361,35 @@ pub fn plan(
     let (bays, notes) = bays::find(scene, tags);
     let flights = super::stair::flights(scene, owner_row);
     let mut runs = runs(scene, owner_row, rows, &flights);
+    // Two runs at the same pitch along one axis (the rails of a door and
+    // the glazing beads between them) say the same: the one whose
+    // extension lines end on more drawn lines stays.
+    let landed: Vec<usize> = runs
+        .iter()
+        .map(|r| {
+            let (view, dir) = if r.axis == 1 {
+                (&left, Dir::Left)
+            } else {
+                (&front, Dir::Front)
+            };
+            r.ends
+                .iter()
+                .filter(|&&(obj, p)| lands(view, obj, dir.project(p).0, 0.01 * r.pitch.max(10.0)))
+                .count()
+        })
+        .collect();
+    let same = |a: &Run, b: &Run| {
+        a.axis == b.axis && a.count == b.count && (a.pitch - b.pitch).abs() <= SAME
+    };
+    let keep: Vec<bool> = (0..runs.len())
+        .map(|i| {
+            !(0..runs.len()).any(|j| {
+                j != i && same(&runs[i], &runs[j]) && (landed[j], j < i) > (landed[i], false)
+            })
+        })
+        .collect();
+    let mut k = keep.iter();
+    runs.retain(|_| *k.next().unwrap_or(&true));
     if bays.is_some() {
         // The levels chains say the heights bay by bay.
         runs.retain(|r| r.axis != 2);
