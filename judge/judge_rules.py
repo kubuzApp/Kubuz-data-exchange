@@ -973,7 +973,9 @@ def r_s08(doc, pages):
             sheets[int(m.group(1))] = p
     for pos, (name, route, cover) in sorted(routes.items()):
         sheet = sheets.get(pos)
-        if is_bought(name) and not BOUGHT_ROUTE.search(route):
+        if not route.strip():
+            out.append((cover, f"pos {pos} '{name[:40]}' zonder route"))
+        elif is_bought(name) and not BOUGHT_ROUTE.search(route):
             out.append((cover, f"pos {pos} '{name[:40]}' is een aankoopdeel maar de route zegt '{route}'"))
         elif sheet is not None and BENT_ROUTE.search(route) and not any(t.text.startswith(BEND_WORDS) for t in sheet.drawing_spans()):
             what = "een profiel" if is_profile(sheet) else "een stuk zonder plooitabel"
