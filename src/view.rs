@@ -243,6 +243,11 @@ pub struct Part {
     /// adds it from its material library). Written as a STYLED_ITEM.
     #[serde(default)]
     pub color: Option<String>,
+    /// A short marking for the laser (the part's position, `02.1`): the DXF
+    /// flat pattern writes it in single strokes on its ENGRAVE layer. Only
+    /// the DXF writer reads it; the first part of a blank decides.
+    #[serde(default)]
+    pub engrave: Option<String>,
     /// PBR metalness in 0..1 from the app's material library. Only the
     /// GLB and OBJ writers read it.
     #[serde(default)]

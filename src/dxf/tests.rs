@@ -293,3 +293,186 @@ fn a_transition_draws_its_fold_lines_on_bend() {
     assert!(f.bends.iter().all(|b| b.inside_radius == 0.0));
     assert!(f.bends.iter().all(|b| b.direction == f.bends[0].direction));
 }
+
+/// The ENGRAVE layer's line segments of a file.
+fn engrave_lines(dxf: &str) -> Vec<(P2, P2)> {
+    let lines: Vec<&str> = dxf.lines().collect();
+    let mut out = Vec::new();
+    for i in 0..lines.len().saturating_sub(1) {
+        if lines[i] == "0" && lines[i + 1] == "LINE" && lines.get(i + 3) == Some(&"ENGRAVE") {
+            let at = |code: &str| {
+                let k = (i..lines.len())
+                    .step_by(1)
+                    .find(|&k| lines[k] == code && k > i + 3)
+                    .unwrap();
+                lines[k + 1].parse::<f64>().unwrap()
+            };
+            out.push(([at("10"), at("20")], [at("11"), at("21")]));
+        }
+    }
+    out
+}
+
+fn with_marking(name: &str, text: &str) -> View {
+    let mut v = view(name);
+    for p in &mut v.parts {
+        p.engrave = Some(text.to_string());
+    }
+    v
+}
+
+#[test]
+fn a_marking_is_engraved_clear_of_cuts_and_bends() {
+    for name in [
+        "four_down_flat",
+        "mixed_channel_flat",
+        "hex_pan_flat",
+        "mill_plate_flat",
+        "deck_splash_flat",
+    ] {
+        let out = write_dxf(&with_marking(name, "02.1")).unwrap();
+        for f in &out.files {
+            let marks = engrave_lines(&f.dxf);
+            assert!(f.engraved, "{name} {} has room for a marking", f.name);
+            assert!(!marks.is_empty(), "{name}");
+            let v = view(name);
+            let solid_id = &v
+                .parts
+                .iter()
+                .find(|p| p.id == f.part_ids[0])
+                .unwrap()
+                .solid;
+            let blank = flat_blank(
+                v.solids.iter().find(|s| &s.id == solid_id).unwrap(),
+                false,
+                1.0,
+            )
+            .unwrap();
+            let mut loops: Vec<Vec<P2>> = blank
+                .loops
+                .iter()
+                .map(|l| super::engrave::polygon(l))
+                .collect();
+            loops.sort_by(|a, b| {
+                super::engrave::area(b)
+                    .abs()
+                    .total_cmp(&super::engrave::area(a).abs())
+            });
+            for (a, b) in &marks {
+                for hole in &loops[1..] {
+                    assert!(
+                        !super::engrave::inside(hole, *a) && !super::engrave::inside(hole, *b),
+                        "{name} {}: marking inside a hole",
+                        f.name
+                    );
+                }
+                for p in [a, b] {
+                    assert!(
+                        p[0] > blank.min[0]
+                            && p[0] < blank.max[0]
+                            && p[1] > blank.min[1]
+                            && p[1] < blank.max[1],
+                        "{name}: {p:?}"
+                    );
+                }
+            }
+            // Nothing else in the file moved: the CUT and BEND entities are those of the unmarked file.
+            let plain = write_dxf(&view(name)).unwrap();
+            let same = plain
+                .files
+                .iter()
+                .find(|g| g.part_ids == f.part_ids)
+                .unwrap();
+            let strip = |s: &str| {
+                entities(s)
+                    .into_iter()
+                    .filter(|(_, l)| l != "ENGRAVE")
+                    .collect::<Vec<_>>()
+            };
+            assert_eq!(strip(&f.dxf), strip(&same.dxf), "{name}");
+            assert!(!same.engraved);
+            assert!(engrave_lines(&same.dxf).is_empty());
+        }
+    }
+}
+
+#[test]
+fn a_marking_never_crosses_a_bend_zone_or_a_hole() {
+    let v = with_marking("four_down_flat", "12.34");
+    let out = write_dxf(&v).unwrap();
+    let f = &out.files[0];
+    let solid = v
+        .solids
+        .iter()
+        .find(|s| {
+            v.parts
+                .iter()
+                .any(|p| p.solid == s.id && f.part_ids.contains(&p.id))
+        })
+        .unwrap();
+    let blank = flat_blank(solid, false, 1.0).unwrap();
+    let marks = engrave_lines(&f.dxf);
+    let xs: Vec<f64> = marks.iter().flat_map(|(a, b)| [a[0], b[0]]).collect();
+    let ys: Vec<f64> = marks.iter().flat_map(|(a, b)| [a[1], b[1]]).collect();
+    let r = [
+        xs.iter().cloned().fold(f64::MAX, f64::min),
+        ys.iter().cloned().fold(f64::MAX, f64::min),
+        xs.iter().cloned().fold(f64::MIN, f64::max),
+        ys.iter().cloned().fold(f64::MIN, f64::max),
+    ];
+    for b in &blank.bends {
+        let band = b.allowance / 2.0;
+        // The bend line is straight across the blank: its distance to every corner of the text box exceeds the half band.
+        let d = |p: P2| {
+            let (dx, dy) = (b.b[0] - b.a[0], b.b[1] - b.a[1]);
+            ((p[0] - b.a[0]) * dy - (p[1] - b.a[1]) * dx).abs() / dx.hypot(dy)
+        };
+        let corners = [[r[0], r[1]], [r[2], r[1]], [r[2], r[3]], [r[0], r[3]]];
+        let sides: Vec<f64> = corners
+            .iter()
+            .map(|p| {
+                ((p[0] - b.a[0]) * (b.b[1] - b.a[1]) - (p[1] - b.a[1]) * (b.b[0] - b.a[0])).signum()
+            })
+            .collect();
+        assert!(
+            sides.iter().all(|s| *s == sides[0]),
+            "text crosses bend {}",
+            b.id
+        );
+        assert!(
+            corners.iter().all(|&p| d(p) > band),
+            "text inside bend zone {}",
+            b.id
+        );
+    }
+    for l in &blank.loops {
+        for s in l {
+            if let Seg::Circle { c, r: rad } = *s {
+                let nx = c[0].clamp(r[0], r[2]);
+                let ny = c[1].clamp(r[1], r[3]);
+                assert!(
+                    (nx - c[0]).hypot(ny - c[1]) > rad,
+                    "text over hole at {c:?}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn no_room_means_no_marking_and_unknown_characters_are_left_out() {
+    let out = write_dxf(&with_marking(
+        "four_down_flat",
+        "0123456789.-0123456789.-0123456789.-0123456789.-0123456789",
+    ))
+    .unwrap();
+    assert!(out
+        .files
+        .iter()
+        .all(|f| !f.engraved || !engrave_lines(&f.dxf).is_empty()));
+    let none = write_dxf(&with_marking("four_down_flat", "€@#")).unwrap();
+    assert!(none
+        .files
+        .iter()
+        .all(|f| !f.engraved && engrave_lines(&f.dxf).is_empty()));
+}

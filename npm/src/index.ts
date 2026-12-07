@@ -46,6 +46,8 @@ export type DxfFile = {
   quantity: number;
   bends: DxfBend[];
   mills: DxfMill[];
+  /** Whether the ENGRAVE layer holds the part's marking (see `exportDxf`). */
+  engraved: boolean;
   dxf: string;
 };
 
@@ -422,8 +424,12 @@ export async function exportStep(
 /**
  * Write DXF flat patterns from a flat exact-geometry view (`exactGeometry`
  * with `folded` false): one file per distinct sheet blank, with the outline
- * and holes on the CUT layer and the bend lines on the BEND layer; the
- * ENGRAVE layer is declared and empty, and no text is written. Each bend's
+ * and holes on the CUT layer and the bend lines on the BEND layer. A part
+ * with `engrave` (digits, `.`, `-`, `A`-`Z`) gets that marking on the
+ * ENGRAVE layer as single-stroke lines, on solid metal clear of every cut,
+ * mill and bend zone, near the middle of the blank (6, 4 or 2.5 mm high,
+ * none when nothing fits; `engraved` says which); the first part of a blank
+ * decides. No TEXT entity is written. Each bend's
  * direction, angle and inside radius come back in `bends`. Parts that share
  * a blank share a file; `partIds` lists them. A part with no flat pattern
  * (a folded solid, a bar, a mesh) is listed under `skipped` with the reason.

@@ -89,9 +89,17 @@ with no text, so nothing in the file can be taken for a cut:
 |---|---|
 | `CUT` | The outline and every hole, as `LINE`, `ARC` and `CIRCLE` entities. |
 | `BEND` | One dashed `LINE` down the middle of each bend zone. |
-| `ENGRAVE` | Declared for markings; empty until the kernel has some. |
+| `ENGRAVE` | The part's marking (`parts[].engrave`), as single-stroke `LINE`s. Empty when the part has none. |
 | `MILL` | The opening of each pocket, blind hole and countersink milled from the outer skin (the side the file shows). Not cut. |
 | `MILL_BACK` | The same for mills from the inner skin, dashed. Not cut. |
+
+A part with `engrave` (a part number such as `02.1`: digits, `.`, `-` and
+`A`-`Z`, other characters left out) gets it on `ENGRAVE` in a single-stroke
+font: 6, 4 or 2.5 mm high, the largest that fits, at least 3 mm from every
+cut, hole and mill and outside every bend zone, as near the middle of the
+blank as it can, read from the outer skin. When nothing fits, the file has
+no marking and `engraved` is false. Parts that share a blank share a file,
+so the first part's `engrave` decides.
 
 A countersunk through hole cuts its bore on `CUT` and has its countersink's
 circle on a mill layer. Each file's `mills` lists, in the order of their

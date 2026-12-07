@@ -69,6 +69,7 @@ pub fn write_step(view: &View, name: &str) -> Result<String, String> {
                 material: String::new(),
                 thickness: 0.0,
                 color: None,
+                engrave: None,
                 metalness: None,
                 roughness: None,
                 opacity: None,
