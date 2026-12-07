@@ -780,6 +780,12 @@ def r_t01(doc, pages):
 
 
 BOUGHT = re.compile(r"^\S*(rooster|grating|caillebotis)", re.I)
+BRANDS = re.compile(r"\b(locinox|staco|d\+d|dorma|hettich|blum|fapim|sapa)\b", re.I)
+
+
+def is_bought(name):
+    """A name that says the part is bought: a grating, or a supplier's brand."""
+    return bool(BOUGHT.search(name) or BRANDS.search(name))
 BOUGHT_MARK = re.compile(r"aankoop|bought|achat|koopdeel", re.I)
 KG_HEAD = ("kg",)
 
@@ -832,7 +838,7 @@ def r_s04(doc, pages):
             continue
         for r in table_rows(p):
             name = row_name(r["text"])
-            if BOUGHT.search(name):
+            if is_bought(name):
                 bought[r["pos"]] = name
                 if not BOUGHT_MARK.search(r["text"]):
                     out.append((p, f"pos {r['pos']} '{name[:40]}' is een aankoopdeel maar staat er niet als aankoopdeel", [r["box"]]))
@@ -840,12 +846,12 @@ def r_s04(doc, pages):
         if p.kind == "laser":
             for r in table_rows(p):
                 name = row_name(r["text"])
-                if BOUGHT.search(name):
+                if is_bought(name):
                     out.append((p, f"aankoopdeel in de laserlijst: pos {r['pos']} '{name[:40]}'", [r["box"]]))
         elif p.kind == "part":
             m = re.search(r"(\d+)", p.label)
             if m and int(m.group(1)) in bought:
-                out.append((p, f"lasertekening van een aankoopdeel ('{bought[int(m.group(1))][:40]}')"))
+                out.append((p, f"stuktekening van een aankoopdeel ('{bought[int(m.group(1))][:40]}')"))
     return out
 
 
@@ -855,7 +861,7 @@ def r_s05(doc, pages):
         if p.kind in ("bom", "assembly"):
             if p.kind == "assembly" and not any(s.text.strip() in KG_HEAD for s in p.spans):
                 continue
-            miss = [r for r in table_rows(p) if r["kg"] is None and not BOUGHT.search(row_name(r["text"]))]
+            miss = [r for r in table_rows(p) if r["kg"] is None and not is_bought(row_name(r["text"]))]
             if miss:
                 out.append((p, "positie(s) zonder gewicht: " + ", ".join(str(r["pos"]) for r in miss[:12]) + (" …" if len(miss) > 12 else ""), [r["box"] for r in miss]))
         if p.kind in ("cover", "assembly"):
