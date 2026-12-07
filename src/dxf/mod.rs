@@ -3,9 +3,10 @@
 //! kernel's bend lines on the BEND layer. The openings of milled pockets,
 //! blind holes and countersinks are on MILL (milled from the outer skin,
 //! the side the file shows) or MILL_BACK (from the inner skin); they are
-//! not cut, but a countersunk through hole's bore is. The ENGRAVE layer is declared
-//! for markings and empty for now; no text is written, so nothing in the
-//! file can be mistaken for a cut. Each bend's angle, direction and inside
+//! not cut, but a countersunk through hole's bore is. The ENGRAVE layer
+//! holds a part's `engrave` marking in single strokes, clear of cuts and
+//! bends ([`engrave`]); without one it stays empty. No TEXT entity is ever
+//! written, so nothing in the file can be mistaken for a cut. Each bend's angle, direction and inside
 //! radius come back in the result's `bends`, for a job sheet.
 //!
 //! The view must be flat (`exactGeometry(json, false)`): every zone a
@@ -18,6 +19,7 @@ use std::collections::HashMap;
 use crate::view::{BendDirection, Pose, View};
 
 pub mod blank;
+pub mod engrave;
 pub mod writer;
 
 /// One DXF file: the blank that `part_ids` share.
@@ -30,6 +32,8 @@ pub struct DxfFile {
     pub bends: Vec<BendInfo>,
     /// The blank's mills, in the order of their outlines in the file.
     pub mills: Vec<MillInfo>,
+    /// The marking was written on the ENGRAVE layer.
+    pub engraved: bool,
     pub dxf: String,
 }
 
@@ -97,6 +101,7 @@ impl DxfExport {
                     }
                     v
                 }).collect::<Vec<_>>(),
+                "engraved": f.engraved,
                 "dxf": f.dxf,
             })).collect::<Vec<_>>(),
             "skipped": self.skipped.iter().map(|s| serde_json::json!({
@@ -116,10 +121,10 @@ pub fn write_dxf(view: &View) -> Result<DxfExport, String> {
     if view.solids.is_empty() {
         return Err("view has no solids".into());
     }
-    let parts: Vec<(String, String, bool, f64)> = if view.parts.is_empty() {
+    let parts: Vec<(String, String, bool, f64, Option<String>)> = if view.parts.is_empty() {
         view.solids
             .iter()
-            .map(|s| (s.id.clone(), s.id.clone(), false, 1.0))
+            .map(|s| (s.id.clone(), s.id.clone(), false, 1.0, None))
             .collect()
     } else {
         let mut v = Vec::with_capacity(view.parts.len());
@@ -134,14 +139,20 @@ pub fn write_dxf(view: &View) -> Result<DxfExport, String> {
                     ))
                 }
             };
-            v.push((p.id.clone(), p.solid.clone(), mirror, scale));
+            v.push((
+                p.id.clone(),
+                p.solid.clone(),
+                mirror,
+                scale,
+                p.engrave.clone(),
+            ));
         }
         v
     };
 
     let mut out = DxfExport::default();
     let mut by_blank: HashMap<(String, bool, i64), usize> = HashMap::new();
-    for (id, solid_id, mirror, scale) in parts {
+    for (id, solid_id, mirror, scale, marking) in parts {
         let key = (solid_id.clone(), mirror, (scale * 1e9).round() as i64);
         if let Some(&i) = by_blank.get(&key) {
             out.files[i].part_ids.push(id);
@@ -152,7 +163,11 @@ pub fn write_dxf(view: &View) -> Result<DxfExport, String> {
         };
         match blank::flat_blank(solid, mirror, scale) {
             Ok(blank) => {
-                let dxf = writer::write(&blank);
+                let marks = marking
+                    .as_deref()
+                    .map(|text| engrave::place(&blank, text))
+                    .unwrap_or_default();
+                let dxf = writer::write(&blank, &marks);
                 by_blank.insert(key, out.files.len());
                 out.files.push(DxfFile {
                     name: id.clone(),
@@ -178,6 +193,7 @@ pub fn write_dxf(view: &View) -> Result<DxfExport, String> {
                             countersink: m.countersink,
                         })
                         .collect(),
+                    engraved: !marks.is_empty(),
                     dxf,
                 });
             }

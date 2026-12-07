@@ -65,10 +65,10 @@ impl Dxf {
     }
 }
 
-/// The whole file for one blank. The ENGRAVE layer is declared but empty:
-/// the kernel has no markings yet, and the part's id travels in the file
-/// name, not as text in the drawing.
-pub fn write(blank: &Blank) -> String {
+/// The whole file for one blank, with `marks` (line segments of a
+/// marking, [`super::engrave::place`]) on the ENGRAVE layer; the layer is
+/// declared even when there are none.
+pub fn write(blank: &Blank, marks: &[(P2, P2)]) -> String {
     let mut d = Dxf { out: String::new() };
     d.pair(0, "SECTION");
     d.pair(2, "HEADER");
@@ -140,6 +140,9 @@ pub fn write(blank: &Blank) -> String {
     }
     for b in &blank.bends {
         d.line(LAYER_BEND, b.a, b.b);
+    }
+    for &(a, b) in marks {
+        d.line(LAYER_ENGRAVE, a, b);
     }
     d.pair(0, "ENDSEC");
     d.pair(0, "EOF");
