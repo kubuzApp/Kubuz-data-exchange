@@ -142,3 +142,12 @@ fn a_cap_cut_short_from_a_bar_is_a_plate_and_bars_name_their_wall() {
         }
     }
 }
+
+#[test]
+fn a_times_sign_between_numbers_gets_its_spaces() {
+    let t = super::text::times;
+    assert_eq!(t("Wandstijl 60×100"), "Wandstijl 60 × 100");
+    assert_eq!(t("Koppeling 40x40x3"), "Koppeling 40 × 40 × 3");
+    assert_eq!(t("Boxed 2 × 3"), "Boxed 2 × 3");
+    assert_eq!(t("Box"), "Box");
+}

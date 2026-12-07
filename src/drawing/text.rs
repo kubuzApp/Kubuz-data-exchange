@@ -375,6 +375,35 @@ const LABELS: &[(&str, [&str; 3])] = &[
 
 /// A length in mm to a tenth, decimal comma, no trailing zero: `1000`,
 /// `1001,6`, `0,5`. Never `-0`.
+/// A name as the drawings write it: a times sign between two numbers with
+/// a space on each side (`60x100`, `60×100` become `60 × 100`).
+pub fn times(name: &str) -> String {
+    let c: Vec<char> = name.chars().collect();
+    let mut out = String::with_capacity(name.len() + 8);
+    let mut i = 0;
+    while i < c.len() {
+        if c[i] == 'x' || c[i] == 'X' || c[i] == '×' {
+            let before = out.trim_end().chars().last();
+            let mut j = i + 1;
+            while j < c.len() && c[j] == ' ' {
+                j += 1;
+            }
+            let after = c.get(j).copied();
+            let digit = |ch: Option<char>| ch.is_some_and(|ch| ch.is_ascii_digit());
+            if digit(before) && digit(after) {
+                let t = out.trim_end().len();
+                out.truncate(t);
+                out.push_str(" × ");
+                i = j;
+                continue;
+            }
+        }
+        out.push(c[i]);
+        i += 1;
+    }
+    out
+}
+
 pub fn mm(v: f64) -> String {
     tenth(v)
 }

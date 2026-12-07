@@ -298,7 +298,7 @@ pub fn analyse(solid: &Solid, topo: &Topology, thickness: f64) -> Result<Analysi
     // A hollow section: the outer skin is one zone that closes on itself,
     // flats joined by corners along one axis. The view names no bends for
     // it (nobody folds a tube), and its wall is the corners' difference.
-    let wall = hollow_wall(solid, &flanges, &corners);
+    let wall = hollow_wall(solid, &flanges, &corners).or_else(|| round_wall(solid, &flanges));
     if wall.is_some() {
         bends.clear();
     }
@@ -389,6 +389,45 @@ fn hollow_wall(
         .fold(f64::INFINITY, f64::min);
     let wall = r_outer - r_inner;
     (wall.is_finite() && wall > 1e-6).then_some((wall, *axis))
+}
+
+/// The wall of a round tube: outer and inner skins all cylinders about
+/// one axis, the outer radius less the inner.
+fn round_wall(solid: &Solid, flanges: &[Flange]) -> Option<(f64, P3)> {
+    if !flanges.is_empty() || !solid.bends.is_empty() {
+        return None;
+    }
+    let mut axis: Option<P3> = None;
+    let (mut ro, mut ri) = (0.0f64, f64::INFINITY);
+    for f in &solid.faces {
+        let outer = match f.role.as_str() {
+            "outerSkin" => true,
+            "innerSkin" => false,
+            _ => continue,
+        };
+        let Some(Surface::Cylinder {
+            axis: a, radius, ..
+        }) = solid.surfaces.get(f.surface)
+        else {
+            return None;
+        };
+        let a = {
+            let l = norm(*a);
+            [a[0] / l, a[1] / l, a[2] / l]
+        };
+        match axis {
+            Some(x) if dot(x, a).abs() < 0.9999 => return None,
+            None => axis = Some(a),
+            _ => {}
+        }
+        if outer {
+            ro = ro.max(*radius);
+        } else {
+            ri = ri.min(*radius);
+        }
+    }
+    let wall = ro - ri;
+    (wall.is_finite() && wall > 1e-6).then_some((wall, axis?))
 }
 
 /// The front view's frame: looking at the base flange's outer skin, the
@@ -2399,13 +2438,18 @@ pub fn sheet(
             }
         }
     }
-    let bar = if a.bends.is_empty() {
+    let bar = if a.bends.is_empty() && super::flat::metal(info.material) {
         super::bar::axis(solid)
     } else {
         None
     };
-    let slab = if a.bends.is_empty() {
+    let slab = if a.bends.is_empty() && super::flat::metal(info.material) {
         super::bar::plate(solid)
+    } else {
+        None
+    };
+    let plate_t = if a.bends.is_empty() {
+        super::bar::plate(solid).map(|p| p.1)
     } else {
         None
     };
@@ -2452,11 +2496,16 @@ pub fn sheet(
         material: info.material.to_string(),
         thickness: match (a.wall, bar.and_then(|_| super::bar::web(solid))) {
             (Some((w, _)), _) => format!("{} mm", text::mm(w)),
-            (None, _) if slab.is_some() => {
-                format!("{} mm", text::mm(slab.map(|p| p.1).unwrap_or(0.0)))
+            (None, _) if plate_t.is_some() => {
+                format!("{} mm", text::mm(plate_t.unwrap_or(0.0)))
             }
             (None, _) if info.thickness > 0.0 => format!("{} mm", text::mm(info.thickness)),
             (None, Some(w)) => format!("{} mm", text::mm(w)),
+            // Glass, wood or stone: its smallest size.
+            (None, None) if !super::flat::metal(info.material) => format!(
+                "{} mm",
+                text::mm(bbox.iter().cloned().fold(f64::INFINITY, f64::min))
+            ),
             (None, None) => String::new(),
         },
         weight: info

@@ -443,6 +443,13 @@ sheet's title block gives that group's materials, weight and size. Chain
 values keep a digit's width apart, and a callout keeps off the centre
 marks of the holes and the centre lines across the view.
 
+A strip or pane of glass, wood or stone is never named as a steel
+section: its parts list row and title block give its size `a × b × c`
+and its smallest size as the thickness. A round tube's sheet gives its
+wall (`Dikte 1,5 mm`, `t = 1,5` on the end view), and the lower outline of
+a tube is a full line like the upper one. A name such as `60x100` is
+written `60 × 100`.
+
 Besides the file the export describes every sheet (`sheets`): its kind
 (`flat` or `folded`), paper, scale, where the blank sits, material, every
 chain with its stations and the features that put them there, every section

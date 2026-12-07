@@ -294,9 +294,13 @@ pub fn write_drawings(view: &View, meta: &Meta) -> Result<DrawingsExport, String
             let group = p.group.clone().unwrap_or_default();
             v.push(PartRef {
                 id: p.id.clone(),
-                name: crate::view::name_in(&p.name, lang.code()).unwrap_or_else(|| p.id.clone()),
-                group_name: crate::view::name_in(&p.group_name, lang.code())
-                    .unwrap_or_else(|| group.clone()),
+                name: text::times(
+                    &crate::view::name_in(&p.name, lang.code()).unwrap_or_else(|| p.id.clone()),
+                ),
+                group_name: text::times(
+                    &crate::view::name_in(&p.group_name, lang.code())
+                        .unwrap_or_else(|| group.clone()),
+                ),
                 group,
                 solid: p.solid.clone(),
                 mirror,
@@ -574,6 +578,7 @@ pub fn write_drawings(view: &View, meta: &Meta) -> Result<DrawingsExport, String
     // bend tool, then as the view lists them.
     let route_of = |g: &Group| match &g.blank {
         None if g.bought => lists::Route::Bought,
+        None if !flat::metal(&g.material) => lists::Route::Other,
         None if bar::axis(&view.solids[g.solid]).is_some() => lists::Route::Bar,
         None if bar::plate(&view.solids[g.solid]).is_some() => lists::Route::Plate,
         None if folded::is_folded(&view.solids[g.solid]) => lists::Route::Folded,
@@ -708,6 +713,16 @@ pub fn write_drawings(view: &View, meta: &Meta) -> Result<DrawingsExport, String
                 .zip(flat::density_of(&g.material, meta))
                 .map(|(v, d)| v * 1e-9 * d);
             row.section = Some(match bar::plate(solid) {
+                // Glass or wood cut to a strip is no steel section.
+                _ if !flat::metal(&g.material) => {
+                    let e = order_size(solid);
+                    format!(
+                        "{} × {} × {}",
+                        text::mm(e[0]),
+                        text::mm(e[1]),
+                        text::mm(e[2])
+                    )
+                }
                 Some((n, t)) => {
                     if row.thickness <= 0.0 {
                         row.thickness = t;

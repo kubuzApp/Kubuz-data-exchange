@@ -946,6 +946,13 @@ pub fn project(solid: &Solid, topo: &Topology, basis: Basis, thickness: f64) -> 
                             for pair in hs.chunks(2) {
                                 if pair.len() == 2 && pair[1] - pair[0] > 0.05 {
                                     let n = (((pair[1] - pair[0]) / step).ceil() as usize).max(1);
+                                    // Tested a little outward on paper, as
+                                    // the surface turns away along the view
+                                    // here and its own nearer points would
+                                    // hide it (a tube's lower outline).
+                                    sil_probe.resize(silhouettes.len(), Vec::new());
+                                    let radial = add(scale(e1, th.cos()), scale(e2, th.sin()));
+                                    sil_probe.push(vec![radial; n + 1]);
                                     silhouettes.push(
                                         (0..=n)
                                             .map(|i| {
@@ -1029,7 +1036,21 @@ pub fn project(solid: &Solid, topo: &Topology, basis: Basis, thickness: f64) -> 
                 .map(|&fi| slope(solid, fi, *p, &basis))
                 .fold(0.0, f64::max);
             let tol = TOL_BASE + 0.75 * buf.px * sl;
-            let q = fine2[ei][i];
+            // A seam of a round face that lies on its outline is tested a
+            // little outward on paper, like the silhouettes (a tube's lower
+            // edge would else hide behind its own surface).
+            let round = faces.iter().find(|&&fi| {
+                matches!(
+                    solid.surfaces.get(solid.faces[fi].surface),
+                    Some(Surface::Cylinder { .. } | Surface::Cone { .. } | Surface::Torus { .. })
+                )
+            });
+            let q = match round {
+                Some(&fi) if sl >= MAX_SLOPE - 1e-9 => {
+                    basis.xy(add(*p, scale(face_normal(solid, fi, *p), 2.0 * buf.px)))
+                }
+                _ => fine2[ei][i],
+            };
             let behind = basis.depth(*p) - buf.at(q);
             st.push(if behind <= tol {
                 State::Visible
