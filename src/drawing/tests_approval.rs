@@ -319,3 +319,68 @@ fn a_formed_mesh_without_faces_is_reported() {
     };
     assert!(reported);
 }
+
+#[test]
+fn the_products_own_sizes_replace_the_overall_sizes_runs_and_bays() {
+    use super::customer_dims::CustomerDim;
+    let plain = write_drawings(&view("frame_cabinet"), &approval()).unwrap();
+    let ext = plain.arrangement.as_ref().unwrap().extents;
+    let width = ext[3] - ext[0];
+    let height = ext[5] - ext[2];
+    let mut meta = approval();
+    meta.dimensions = vec![
+        CustomerDim {
+            points: vec![[ext[0], ext[1], ext[5]], [ext[3], ext[1], ext[5]]],
+            direction: [1.0, 0.0, 0.0],
+            normal: [0.0, 0.0, 1.0],
+            values: vec![width],
+            ..Default::default()
+        },
+        CustomerDim {
+            points: vec![[ext[0], ext[1], ext[2]], [ext[0], ext[1], ext[5]]],
+            direction: [0.0, 0.0, 1.0],
+            normal: [-1.0, 0.0, 0.0],
+            values: vec![height],
+            decimals: Some(0),
+            ..Default::default()
+        },
+        CustomerDim {
+            points: vec![[0.0, 0.0, 0.0], [1.0, 1.0, 1.0]],
+            direction: [0.577, 0.577, 0.577],
+            normal: [0.0, 0.0, 1.0],
+            values: vec![1.7],
+            ..Default::default()
+        },
+    ];
+    let out = write_drawings(&view("frame_cabinet"), &meta).unwrap();
+    let arrangement = out.arrangement.as_ref().unwrap();
+    let kinds: Vec<&str> = arrangement
+        .dimensions
+        .iter()
+        .map(|d| d.kind.as_str())
+        .collect();
+    assert_eq!(kinds, ["customer", "customer"]);
+    assert_eq!(arrangement.bays, None);
+    assert_eq!(arrangement.dimensions_left_out, Some(1));
+    let views: Vec<(&str, &str)> = arrangement
+        .dimensions
+        .iter()
+        .map(|d| (d.view.as_str(), d.axis.as_str()))
+        .collect();
+    assert!(
+        views.contains(&("front", "x")) && views.contains(&("front", "z")),
+        "{views:?}"
+    );
+    let workshop = write_drawings(
+        &view("frame_cabinet"),
+        &Meta {
+            dimensions: meta.dimensions.clone(),
+            ..Meta::default()
+        },
+    )
+    .unwrap();
+    assert!(workshop
+        .arrangement
+        .as_ref()
+        .is_none_or(|a| a.dimensions.iter().all(|d| d.kind != "customer")));
+}
