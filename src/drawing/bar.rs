@@ -55,9 +55,33 @@ fn extent(solid: &Solid, d: P3) -> f64 {
 }
 
 /// The direction a straight bar runs in: every skin face is a plane that
-/// holds it or a cylinder about it. A plate (two parallel skins) and a
-/// short rolled ring are not bars.
+/// holds it or a cylinder about it. A plate (two parallel skins), a short
+/// rolled ring and a slice thinner than half its section (a cap, an end
+/// plate: see [`plate`]) are not bars.
 pub fn axis(solid: &Solid) -> Option<P3> {
+    prism(solid).filter(|&d| !slice(solid, d))
+}
+
+/// A cap or end plate the kernel built as a bar cut short: its normal and
+/// thickness. The shop cuts it from plate, so it is drawn and listed as one.
+pub fn plate(solid: &Solid) -> Option<(P3, f64)> {
+    prism(solid)
+        .filter(|&d| slice(solid, d))
+        .map(|d| (d, extent(solid, d)))
+}
+
+fn slice(solid: &Solid, d: P3) -> bool {
+    if solid.faces.iter().any(|f| f.role == "innerSkin") {
+        return false;
+    }
+    let Some((a, b)) = section_axes(solid, d) else {
+        return false;
+    };
+    extent(solid, d) < 0.5 * extent(solid, a).min(extent(solid, b))
+}
+
+/// The straight prism's direction, bar or slice; see [`axis`].
+pub fn prism(solid: &Solid) -> Option<P3> {
     let skins: Vec<usize> = (0..solid.faces.len())
         .filter(|&i| skin(&solid.faces[i].role))
         .collect();
@@ -207,6 +231,30 @@ pub fn section_name(solid: &Solid, ax: P3, wall: Option<f64>, lang: super::text:
         }
         _ => format!("{} {} × {}", lang.t("bar_section"), mm(hi), mm(lo)),
     }
+}
+
+/// The bar as the lists and the title block name it, the same on both:
+/// its section with the wall of a hollow one, and its length.
+pub fn label(solid: &Solid, ax: P3, lang: super::text::Lang) -> String {
+    let topo = super::project::topology(solid);
+    let wall = super::folded::analyse(solid, &topo, 0.0)
+        .ok()
+        .and_then(|a| a.wall.map(|w| w.0));
+    format!(
+        "{}, {} = {}",
+        section_name(solid, ax, wall, lang),
+        lang.t("bar_length"),
+        super::text::mm(length(solid, ax))
+    )
+}
+
+/// A plate cut from a bar ([`plate`]): `Plaat 50 × 50 × 4`.
+pub fn plate_label(solid: &Solid, n: P3, t: f64, lang: super::text::Lang) -> String {
+    let mm = super::text::mm;
+    let (a, b) = section_axes(solid, n).unwrap_or(([1.0, 0.0, 0.0], [0.0, 1.0, 0.0]));
+    let (x, y) = (extent(solid, a), extent(solid, b));
+    let (hi, lo) = if x >= y { (x, y) } else { (y, x) };
+    format!("{} {} × {} × {}", lang.t("plate"), mm(hi), mm(lo), mm(t))
 }
 
 /// The two directions across the bar the section is measured along: of

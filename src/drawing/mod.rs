@@ -574,6 +574,8 @@ pub fn write_drawings(view: &View, meta: &Meta) -> Result<DrawingsExport, String
     // bend tool, then as the view lists them.
     let route_of = |g: &Group| match &g.blank {
         None if g.bought => lists::Route::Bought,
+        None if bar::axis(&view.solids[g.solid]).is_some() => lists::Route::Bar,
+        None if bar::plate(&view.solids[g.solid]).is_some() => lists::Route::Plate,
         None => lists::Route::Folded,
         Some(b) if b.bends.is_empty() => lists::Route::Laser,
         Some(_) => lists::Route::LaserBend,
@@ -658,6 +660,7 @@ pub fn write_drawings(view: &View, meta: &Meta) -> Result<DrawingsExport, String
             thickness: g.thickness,
             blank: None,
             folded: None,
+            section: None,
             weight: None,
             cut_length: None,
             area: None,
@@ -690,10 +693,20 @@ pub fn write_drawings(view: &View, meta: &Meta) -> Result<DrawingsExport, String
                 .collect();
         } else if g.bought {
             row.folded = Some(order_size(&view.solids[g.solid]));
-        } else if let Some(ax) = bar::axis(&view.solids[g.solid]) {
-            row.weight = bar::volume(&view.solids[g.solid], ax)
+        } else if let Some(ax) = bar::prism(&view.solids[g.solid]) {
+            let solid = &view.solids[g.solid];
+            row.weight = bar::volume(solid, ax)
                 .zip(flat::density_of(&g.material, meta))
                 .map(|(v, d)| v * 1e-9 * d);
+            row.section = Some(match bar::plate(solid) {
+                Some((n, t)) => {
+                    if row.thickness <= 0.0 {
+                        row.thickness = t;
+                    }
+                    bar::plate_label(solid, n, t, lang)
+                }
+                None => bar::label(solid, ax, lang),
+            });
         }
         if g.weight.is_some() {
             row.weight = g.weight;
@@ -776,10 +789,6 @@ pub fn write_drawings(view: &View, meta: &Meta) -> Result<DrawingsExport, String
                 materials.push(&r.material);
             }
         }
-        let weight: Option<f64> = merged
-            .iter()
-            .map(|r| r.weight.map(|w| w * r.part_ids.len() as f64))
-            .sum();
         let extents = scene.as_ref().map(|(sc, _, _)| sc.extents()).map(|e| {
             format!(
                 "{} × {} × {}",
@@ -790,7 +799,7 @@ pub fn write_drawings(view: &View, meta: &Meta) -> Result<DrawingsExport, String
         });
         m.summary = Summary {
             material: materials.join(", "),
-            weight: weight.map(lists::kg).unwrap_or_default(),
+            weight: lists::total_kg(&merged, lang, true),
             extents: extents.unwrap_or_default(),
         };
         m

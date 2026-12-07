@@ -16,6 +16,10 @@ pub enum Route {
     Laser,
     /// Cut, then bent.
     LaserBend,
+    /// A bar, tube or section cut to length.
+    Bar,
+    /// A plate the kernel gave as a slice of a bar (a cap): no flat pattern.
+    Plate,
     /// Drawn from a folded view: no flat pattern to cut.
     Folded,
     /// Ordered as it is: no sheet, no blank.
@@ -27,6 +31,8 @@ impl Route {
         match self {
             Route::Laser => "laser",
             Route::LaserBend => "laser+bend",
+            Route::Bar => "bar",
+            Route::Plate => "plate",
             Route::Folded => "folded",
             Route::Bought => "bought",
         }
@@ -63,6 +69,8 @@ pub struct Row {
     pub blank: Option<[f64; 2]>,
     /// Folded L × W × H.
     pub folded: Option<[f64; 3]>,
+    /// A bar's or a cap's name with its sizes, in place of `folded`.
+    pub section: Option<String>,
     /// Per piece, kg.
     pub weight: Option<f64>,
     pub cut_length: Option<f64>,
@@ -381,6 +389,43 @@ fn lwh(v: [f64; 3]) -> String {
 
 /// A weight in kg as the lists print it: two decimals under 10 kg, one
 /// above, no trailing zero, decimal comma.
+/// The rows' total weight in kg and the pieces without one; `None` when
+/// no row has a weight.
+pub fn total_weight(rows: &[Row]) -> Option<(f64, usize)> {
+    let mut w = 0.0;
+    let mut any = false;
+    let mut missing = 0;
+    for r in rows {
+        match r.weight {
+            Some(x) => {
+                w += x * r.quantity() as f64;
+                any = true;
+            }
+            None => missing += r.quantity(),
+        }
+    }
+    any.then_some((w, missing))
+}
+
+/// `779,5 kg`, with the pieces it leaves out when some have no weight
+/// (`short` for a title block).
+pub fn total_kg(rows: &[Row], lang: Lang, short: bool) -> String {
+    let key = if short {
+        "unweighed_short"
+    } else {
+        "unweighed"
+    };
+    match total_weight(rows) {
+        None => String::new(),
+        Some((w, 0)) => format!("{} kg", kg(w)),
+        Some((w, n)) => format!(
+            "{} kg ({})",
+            kg(w),
+            lang.t(key).replace("{}", &n.to_string())
+        ),
+    }
+}
+
 pub fn kg(w: f64) -> String {
     let v = if w >= 10.0 {
         (w * 10.0).round() / 10.0
@@ -434,24 +479,18 @@ pub fn bom_table(rows: &[Row], lang: Lang) -> Table {
     let cols = vec![
         col(lang.t("pos"), 10.0, true),
         col(lang.t("quantity"), 12.0, true),
-        col(lang.t("name"), 44.0, false),
+        col(lang.t("name"), 40.0, false),
         col(lang.t("material"), 22.0, false),
-        col("t", 10.0, true),
-        col(lang.t("blank"), 30.0, false),
-        col(lang.t("folded_size"), 32.0, false),
+        col("t", 8.0, true),
+        col(lang.t("blank"), 24.0, false),
+        col(lang.t("folded_size"), 46.0, false),
         col("kg", 16.0, true),
     ];
     let mut trows = Vec::new();
     let mut total_q = 0;
-    let mut total_w = 0.0;
-    let mut all_weighed = true;
     for r in rows {
         let q = r.quantity();
         total_q += q;
-        match r.weight {
-            Some(w) => total_w += w * q as f64,
-            None => all_weighed = false,
-        }
         let mut name = r.name.clone();
         if let Some(m) = r.mirror_of {
             name.push_str(&format!(
@@ -476,7 +515,7 @@ pub fn bom_table(rows: &[Row], lang: Lang) -> Table {
                     String::new()
                 },
                 r.blank.map(lw).unwrap_or_default(),
-                r.folded.map(lwh).unwrap_or_default(),
+                r.section.clone().or(r.folded.map(lwh)).unwrap_or_default(),
                 r.weight.map(kg).unwrap_or_default(),
             ],
             link: (r.route != Route::Bought).then_some(r.page),
@@ -487,13 +526,20 @@ pub fn bom_table(rows: &[Row], lang: Lang) -> Table {
         cells: vec![
             String::new(),
             total_q.to_string(),
-            lang.t("total").to_string(),
+            match total_weight(rows) {
+                Some((_, n)) if n > 0 => format!(
+                    "{} ({})",
+                    lang.t("total"),
+                    lang.t("unweighed").replace("{}", &n.to_string())
+                ),
+                _ => lang.t("total").to_string(),
+            },
             String::new(),
             String::new(),
             String::new(),
             String::new(),
-            if all_weighed && total_q > 0 {
-                kg(total_w)
+            if total_q > 0 {
+                total_weight(rows).map(|(w, _)| kg(w)).unwrap_or_default()
             } else {
                 String::new()
             },
@@ -770,12 +816,6 @@ pub fn cover(doc: &mut Doc, page: usize, pages: usize, meta: &Meta, lang: Lang, 
     y -= 3.0;
     // Totals.
     let total_q: usize = info.rows.iter().map(Row::quantity).sum();
-    let weighed = info.rows.iter().all(|r| r.weight.is_some());
-    let total_w: f64 = info
-        .rows
-        .iter()
-        .map(|r| r.weight.unwrap_or(0.0) * r.quantity() as f64)
-        .sum();
     let mut totals: Vec<(String, String)> = vec![
         (lang.t("parts_total").to_string(), total_q.to_string()),
         (
@@ -783,10 +823,10 @@ pub fn cover(doc: &mut Doc, page: usize, pages: usize, meta: &Meta, lang: Lang, 
             info.rows.len().to_string(),
         ),
     ];
-    if weighed && total_q > 0 {
+    if total_q > 0 && total_weight(info.rows).is_some() {
         totals.push((
             lang.t("total_weight").to_string(),
-            format!("{} kg", kg(total_w)),
+            total_kg(info.rows, lang, false),
         ));
     }
     // Per material and thickness.
@@ -883,6 +923,8 @@ pub fn cover(doc: &mut Doc, page: usize, pages: usize, meta: &Meta, lang: Lang, 
                     match r.route {
                         Route::Laser => lang.t("route_laser").to_string(),
                         Route::LaserBend => lang.t("route_bend").to_string(),
+                        Route::Bar => lang.t("route_bar").to_string(),
+                        Route::Plate => lang.t("route_plate").to_string(),
                         Route::Folded => lang.t("folded_part").to_string(),
                         Route::Bought => lang.t("route_bought").to_string(),
                     },

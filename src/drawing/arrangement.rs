@@ -349,8 +349,10 @@ pub fn plan(
 /// A chain of linear dimensions along `v` (unit, away from the part),
 /// every line at `level` (paper coordinate along `v`), the pieces in
 /// order from the chain's first end to its last. A value that does not
-/// fit its piece goes beyond the chain's outer end for an end piece and
-/// a text row higher for a piece in between (ISO 129-1).
+/// fit its piece goes beyond the chain's outer end (ISO 129-1): an end
+/// piece's at its own end, a piece's in between after the last end's, as
+/// a text row higher would stand among the extension lines of the rows
+/// further out.
 pub(super) fn chain(c: &mut Content, pieces: &[(P2, P2, String)], v: P2, level: f64) {
     let n = pieces.len();
     if n == 0 {
@@ -370,6 +372,16 @@ pub(super) fn chain(c: &mut Content, pieces: &[(P2, P2, String)], v: P2, level: 
     let ur = dims::reading(u);
     let up = [-ur[1], ur[0]];
     let at = |p: P2, d: P2, k: f64| [p[0] + d[0] * k, p[1] + d[1] * k];
+    let clear = dims::ARROW_L + 1.5;
+    // How far beyond the last end the texts written there reach so far.
+    let mut beyond = clear;
+    let fits = |i: usize| {
+        let (a, b) = (on_line(pieces[i].0), on_line(pieces[i].1));
+        font::width(&pieces[i].2, dims::H) + 2.0 <= (b[0] - a[0]).hypot(b[1] - a[1])
+    };
+    if !fits(n - 1) {
+        beyond += font::width(&pieces[n - 1].2, dims::H) + 3.0;
+    }
     for (i, (p, q, text)) in pieces.iter().enumerate() {
         let (a, b) = (on_line(*p), on_line(*q));
         c.line(at(*p, v, dims::GAP), at(a, v, dims::EXT));
@@ -381,18 +393,23 @@ pub(super) fn chain(c: &mut Content, pieces: &[(P2, P2, String)], v: P2, level: 
         let mid = [(a[0] + b[0]) / 2.0, (a[1] + b[1]) / 2.0];
         let start = if tw + 2.0 <= span {
             at(at(mid, ur, -tw / 2.0), up, TEXT_UP)
-        } else if i == 0 || i + 1 == n {
+        } else {
             // Beyond the outer end, clear of the arrowhead.
-            let (end, out) = if i == 0 { (a, [-u[0], -u[1]]) } else { (b, u) };
-            let clear = dims::ARROW_L + 1.5;
-            let s = if ur[0] * out[0] + ur[1] * out[1] > 0.0 {
-                at(end, out, clear)
+            let (end, out, k) = if i == 0 {
+                (a, [-u[0], -u[1]], clear)
+            } else if i + 1 == n {
+                (b, u, clear)
             } else {
-                at(end, out, clear + tw)
+                let k = beyond;
+                beyond += tw + 3.0;
+                (b1, u, k)
+            };
+            let s = if ur[0] * out[0] + ur[1] * out[1] > 0.0 {
+                at(end, out, k)
+            } else {
+                at(end, out, k + tw)
             };
             at(s, up, TEXT_UP)
-        } else {
-            at(at(mid, ur, -tw / 2.0), up, TEXT_UP + dims::H + 1.5)
         };
         c.text(start, dims::H, ur[1].atan2(ur[0]).to_degrees(), text);
     }
@@ -919,6 +936,16 @@ pub fn sheet(
             }
             chain(&mut c, &pieces, v, line);
         }
+    }
+
+    // The floor (the view's z = 0) where the product stands on it or goes
+    // into it (posts, footings), dashed across the elevations.
+    if flights.is_empty() && ext[2] <= 0.5 && ext[5] > 0.5 {
+        c.save();
+        c.dash(&[4.0, 1.5], 0.0);
+        c.line([fx0 - 6.0, fp(0.0, 0.0)[1]], [fx1 + 6.0, fp(0.0, 0.0)[1]]);
+        c.line([lx0 - 6.0, lp(0.0, 0.0)[1]], [lx1 + 6.0, lp(0.0, 0.0)[1]]);
+        c.restore();
     }
 
     // The stairs: the floor and every landing a flight arrives on as a

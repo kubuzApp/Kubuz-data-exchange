@@ -570,7 +570,7 @@ pub(crate) fn net_area(f: &Features) -> f64 {
 /// gives none.
 pub fn density(material: &str) -> Option<f64> {
     let m: String = material
-        .to_ascii_uppercase()
+        .to_uppercase()
         .chars()
         .filter(|c| !c.is_whitespace() && *c != '-' && *c != '_')
         .collect();
@@ -579,6 +579,42 @@ pub fn density(material: &str) -> Option<f64> {
     }
     let has = |needles: &[&str]| needles.iter().any(|n| m.contains(n));
     let starts = |needles: &[&str]| needles.iter().any(|n| m.starts_with(n));
+    // Building materials before metals: "C25/30" is concrete, not a C45 steel.
+    if has(&["CONCRETE", "BETON", "BÉTON"]) {
+        return Some(2400.0);
+    }
+    if has(&["GLAS", "VERRE", "VSG", "ESG"]) {
+        return Some(2500.0);
+    }
+    if has(&["MDF"]) {
+        return Some(750.0);
+    }
+    if has(&["HPL", "TRESPA"]) {
+        return Some(1400.0);
+    }
+    if has(&["EPDM", "RUBBER", "CAOUTCHOUC"]) {
+        return Some(1200.0);
+    }
+    if has(&["OAK", "EIK", "CHÊNE", "CHENE", "BEECH", "BEUK", "HÊTRE"]) {
+        return Some(700.0);
+    }
+    if has(&[
+        "WOOD",
+        "HOUT",
+        "BOIS",
+        "TIMBER",
+        "PINE",
+        "GRENEN",
+        "SPRUCE",
+        "VUREN",
+        "LARCH",
+        "LARIKS",
+        "MULTIPLEX",
+        "PLYWOOD",
+        "OSB",
+    ]) {
+        return Some(550.0);
+    }
     // Stainless before steel: "1.4301" and "304" are not "S355".
     if has(&["INOX", "RVS", "STAINLESS", "EDELSTAHL"])
         || starts(&["1.43", "1.44", "1.45", "1.46", "X"])

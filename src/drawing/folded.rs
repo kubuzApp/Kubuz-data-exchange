@@ -2400,8 +2400,15 @@ pub fn sheet(
     } else {
         None
     };
+    let slab = if a.bends.is_empty() {
+        super::bar::plate(solid)
+    } else {
+        None
+    };
     let note_lines = if bar.is_some() {
         vec![lang.t("bar_note").to_string()]
+    } else if slab.is_some() {
+        Vec::new()
     } else {
         notes(&a, minor, lang)
     };
@@ -2434,19 +2441,26 @@ pub fn sheet(
         material: info.material.to_string(),
         thickness: match (a.wall, bar.and_then(|_| super::bar::web(solid))) {
             (Some((w, _)), _) => format!("{} mm", text::mm(w)),
+            (None, _) if slab.is_some() => {
+                format!("{} mm", text::mm(slab.map(|p| p.1).unwrap_or(0.0)))
+            }
             (None, _) if info.thickness > 0.0 => format!("{} mm", text::mm(info.thickness)),
             (None, Some(w)) => format!("{} mm", text::mm(w)),
             (None, None) => String::new(),
         },
-        weight: info.weight.map(super::lists::kg).unwrap_or_default(),
-        extents: match bar {
-            Some(ax) => format!(
+        weight: info
+            .weight
+            .map(|w| format!("{} kg", super::lists::kg(w)))
+            .unwrap_or_default(),
+        extents: match (bar, slab) {
+            (Some(ax), _) => format!(
                 "{}, {} = {}",
                 super::bar::section_name(solid, ax, a.wall.map(|w| w.0), lang),
                 lang.t("bar_length"),
                 text::mm(super::bar::length(solid, ax))
             ),
-            None => format!(
+            (None, Some((n, t))) => super::bar::plate_label(solid, n, t, lang),
+            (None, None) => format!(
                 "{} × {} × {}",
                 text::mm(bbox[0]),
                 text::mm(bbox[1]),

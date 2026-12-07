@@ -279,6 +279,8 @@ const LABELS: &[(&str, [&str; 3])] = &[
     ("parts_total", ["Stuks in totaal", "Parts in total", "Pièces au total"]),
     ("unique_parts", ["Unieke stukken", "Unique parts", "Pièces uniques"]),
     ("total_weight", ["Totaal gewicht", "Total weight", "Poids total"]),
+    ("unweighed_short", ["zonder {} st.", "without {} pcs", "sans {} pcs"]),
+    ("unweighed", ["{} st. zonder gewicht niet meegeteld", "{} pcs without weight not counted", "{} pcs sans poids non comptées"]),
     ("total", ["Totaal", "Total", "Total"]),
     ("cut_length", ["Snijlengte", "Cut length", "Long. de coupe"]),
     ("holes", ["Gaten", "Holes", "Trous"]),
@@ -312,6 +314,9 @@ const LABELS: &[(&str, [&str; 3])] = &[
         ],
     ),
     ("route_bought", ["Aankoop", "Bought", "Achat"]),
+    ("route_bar", ["zagen", "saw", "scier"]),
+    ("route_plate", ["plaat", "plate", "tôle"]),
+    ("plate", ["Plaat", "Plate", "Tôle"]),
     ("bought_parts", ["Aankoopdelen", "Bought parts", "Pièces achetées"]),
     (
         "order_note",

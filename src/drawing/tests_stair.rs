@@ -113,3 +113,29 @@ fn a_bought_grating_gets_no_sheet_and_no_dxf() {
     assert_eq!(dxf.files.len(), 1);
     assert_eq!(dxf.files[0].part_ids, vec!["T4".to_string()]);
 }
+
+#[test]
+fn concrete_glass_and_wood_weigh_as_themselves() {
+    assert_eq!(super::flat::density("Concrete C25/30"), Some(2400.0));
+    assert_eq!(super::flat::density("Gelaagd glas 8.8.2"), Some(2500.0));
+    assert_eq!(super::flat::density("MDF"), Some(750.0));
+    assert_eq!(super::flat::density("S235JR"), Some(7850.0));
+}
+
+#[test]
+fn a_cap_cut_short_from_a_bar_is_a_plate_and_bars_name_their_wall() {
+    let lang = super::text::Lang::Nl;
+    for s in solids("frame_cabinet") {
+        if let Some((n, t)) = super::bar::plate(&s) {
+            assert!(super::bar::axis(&s).is_none());
+            assert!(super::bar::plate_label(&s, n, t, lang).starts_with("Plaat "));
+        }
+        if let Some(ax) = super::bar::axis(&s) {
+            let l = super::bar::label(&s, ax, lang);
+            assert!(l.contains(", L = "), "{l}");
+            if s.faces.iter().any(|f| f.role == "innerSkin") && !l.contains('⌀') {
+                assert_eq!(l.matches(" × ").count(), 2, "wall missing in {l}");
+            }
+        }
+    }
+}

@@ -421,6 +421,19 @@ wall in the thickness field, and the section name measures along the
 same two directions the views look along (an angle reads `40 × 40 × 4`).
 A part too small to see in the key picture (a cap, an end plate) gets a
 black ring where it is. A hole's leader leaves at a multiple of 15°.
+The parts list names a bar as its sheet does (`Koker 80 × 80 × 4, L =
+1388,2`, a round bar `Rond ⌀12`), and a slice of a bar thinner than half
+its section (a cap the kernel built as a profile cut short) is a plate:
+`Plaat 50 × 50 × 4`, thickness 4. The route says `bar` or `plate` for
+those (cover: `zagen`, `plaat`). Concrete, glass, MDF, HPL, rubber and
+wood weigh as themselves (2400, 2500, 750, 1400, 1200, 550 to 700 kg/m³),
+no longer as a steel whose grade starts with `C`. A total over parts of
+which some have no weight still gives the sum and says how many pieces it
+leaves out. A dimension value that does not fit a piece in the middle of
+a chain goes beyond the chain's end, after the end's own value, where no
+other row's extension line runs through it, and a product that stands on
+the view's z = 0 or goes into it (posts, footings) gets that floor as a
+dashed line across its general arrangement.
 
 Besides the file the export describes every sheet (`sheets`): its kind
 (`flat` or `folded`), paper, scale, where the blank sits, material, every
