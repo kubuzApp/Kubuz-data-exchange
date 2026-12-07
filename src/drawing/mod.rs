@@ -1219,11 +1219,35 @@ pub fn write_drawings(view: &View, meta: &Meta) -> Result<DrawingsExport, String
                         .and_then(|(sc, owner, _)| sc.render(iso::Dir::Iso).map(|iso| (iso, owner)))
                 })
                 .collect();
+            // A group the rest hides wholly (spots under a roof) is seen
+            // through the others: their edges drawn, hiding nothing.
+            let through = |g: usize| {
+                let sub: Vec<assembly::Instance> = instances
+                    .iter()
+                    .copied()
+                    .filter(|i| rows[i.row].group <= g)
+                    .map(|i| assembly::Instance {
+                        clear: i.clear || rows[i.row].group != g,
+                        ..i
+                    })
+                    .collect();
+                assembly::scene(&sub)
+                    .and_then(|(sc, owner, _)| sc.render(iso::Dir::Iso).map(|iso| (iso, owner)))
+            };
             for (k, (g, members)) in group_pages.iter().enumerate() {
                 let page = group_page + k;
                 let (iso, owner_row) = match &built[*g] {
                     Some((i, o)) => (i, o.as_slice()),
                     None => (iso, owner_row.as_slice()),
+                };
+                let shown = iso
+                    .owner
+                    .iter()
+                    .any(|&o| owner_row.get(o).is_some_and(|&r| rows[r].group == *g));
+                let seen_through = (!shown).then(|| through(*g)).flatten();
+                let (iso, owner_row) = match &seen_through {
+                    Some((i, o)) => (i, o.as_slice()),
+                    None => (iso, owner_row),
                 };
                 let seen: Vec<usize> = iso
                     .owner
