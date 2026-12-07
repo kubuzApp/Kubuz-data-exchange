@@ -862,7 +862,7 @@ def table_rows(p):
                 continue
             cell = None
             if kg_x1 is not None:
-                cell = next((t for t in ss if abs(t.x1 - kg_x1) < 1.5 and NUMBER.match(t.text.strip())), None)
+                cell = next((t for t in ss if abs(t.x1 - kg_x1) < 1.5 and (NUMBER.match(t.text.strip()) or re.fullmatch(r"<\s*0,01", t.text.strip()))), None)
             rows.append({"pos": int(first.text), "text": text, "spans": ss, "kg": cell, "box": (first.x0, first.y0, ss[-1].x1, first.y1)})
     return rows
 
