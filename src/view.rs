@@ -52,6 +52,24 @@ pub struct Texture {
     pub rotation_deg: f64,
     #[serde(default = "one")]
     pub normal_scale: f64,
+    /// `uv`: the images are laid on each solid's own `mesh.uvs` (0..1, `v`
+    /// down as glTF), once, as a product photo or a prop's own texture;
+    /// `repeat` and `rotationDeg` are left off. A part whose solid has no uv
+    /// per vertex gets the plain look. Default `box`, the tiling above.
+    #[serde(default)]
+    pub mapping: TextureMapping,
+    /// Cut out where the colour map's alpha is under this (leaves, lace): GLB
+    /// `alphaMode: MASK`, USDZ an opacity threshold. Needs a PNG colour map.
+    #[serde(default)]
+    pub alpha_cutoff: Option<f64>,
+}
+
+#[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub enum TextureMapping {
+    #[default]
+    Box,
+    Uv,
 }
 
 /// A PNG or JPEG image, base64.

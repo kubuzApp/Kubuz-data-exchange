@@ -573,6 +573,16 @@ part's tiling texture is left off. A mask over 8192 px a side, or a mesh without
 a uv per vertex, drops the cutout: the part is written solid and the cutout is
 listed under `skipped` as `<solid> cutout`. STL and OBJ ignore cutouts.
 
+A texture set with `mapping: "uv"` (0.22.0) is not tiled: its images are laid
+once on each solid's own `mesh.uvs` (0..1 per vertex, `v` counting down as in
+glTF), as a prop's photo, a book cover or a leaf card is drawn in the app.
+`repeat` and `rotationDeg` are left off (GLB without `KHR_texture_transform`,
+USDZ with an identity `UsdTransform2d`). A part whose solid has no uv per vertex
+gets the plain look. `alphaCutoff` (0..1, with a colour map, so a PNG with alpha)
+cuts away where the colour map's alpha is under it: GLB `alphaMode: MASK`, that
+`alphaCutoff` and double sided; USDZ the colour texture's `outputs:a` into
+`opacity` with that `opacityThreshold`.
+
 `share: true` (GLB and USDZ, 0.20.0) keeps the file small for AR: parts of the
 same solid and look that are only turned or moved (a row of equal tubes, bolts,
 shelves) use one mesh. GLB points their nodes at one glTF mesh; USDZ writes the
