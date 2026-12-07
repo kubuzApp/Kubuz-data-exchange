@@ -39,28 +39,52 @@ pub struct CustomerDim {
 pub enum Side {
     FrontUp,
     FrontLeft,
+    /// In the gap between the front and the left view.
+    FrontRight,
+    /// In the gap between the front and the top view.
+    FrontDown,
     TopDown,
     TopLeft,
+    /// In the gap between the top and the front view.
+    TopUp,
     LeftDown,
     LeftRight,
+    LeftUp,
+    /// In the gap between the left and the front view.
+    LeftLeft,
 }
+
+/// Every side, in the order rows are counted.
+pub const SIDES: [Side; 11] = [
+    Side::FrontUp,
+    Side::FrontLeft,
+    Side::FrontRight,
+    Side::FrontDown,
+    Side::TopDown,
+    Side::TopLeft,
+    Side::TopUp,
+    Side::LeftDown,
+    Side::LeftRight,
+    Side::LeftUp,
+    Side::LeftLeft,
+];
 
 impl Side {
     pub fn view(self) -> Dir {
         match self {
-            Side::FrontUp | Side::FrontLeft => Dir::Front,
-            Side::TopDown | Side::TopLeft => Dir::Top,
-            Side::LeftDown | Side::LeftRight => Dir::Left,
+            Side::FrontUp | Side::FrontLeft | Side::FrontRight | Side::FrontDown => Dir::Front,
+            Side::TopDown | Side::TopLeft | Side::TopUp => Dir::Top,
+            Side::LeftDown | Side::LeftRight | Side::LeftUp | Side::LeftLeft => Dir::Left,
         }
     }
 
     /// The paper direction away from the view.
     pub fn out(self) -> P2 {
         match self {
-            Side::FrontUp => [0.0, 1.0],
-            Side::FrontLeft | Side::TopLeft => [-1.0, 0.0],
-            Side::TopDown | Side::LeftDown => [0.0, -1.0],
-            Side::LeftRight => [1.0, 0.0],
+            Side::FrontUp | Side::TopUp | Side::LeftUp => [0.0, 1.0],
+            Side::FrontLeft | Side::TopLeft | Side::LeftLeft => [-1.0, 0.0],
+            Side::FrontDown | Side::TopDown | Side::LeftDown => [0.0, -1.0],
+            Side::FrontRight | Side::LeftRight => [1.0, 0.0],
         }
     }
 }
@@ -132,6 +156,29 @@ fn usable(d: &CustomerDim) -> bool {
         && d.values.iter().all(|v| v.is_finite() && *v >= 0.0)
 }
 
+/// The side a size stands on: square to its direction, toward its normal
+/// where the view has room there, else the view's usual side (above or
+/// under for a horizontal size, left or right for an upright one).
+fn side_of(dir: Dir, horizontal: bool, normal: P2) -> Side {
+    let (first, second) = match (dir, horizontal) {
+        (Dir::Front, true) => (Side::FrontUp, Side::FrontDown),
+        (Dir::Front, false) => (Side::FrontLeft, Side::FrontRight),
+        (Dir::Top, true) => (Side::TopDown, Side::TopUp),
+        (Dir::Top, false) => (Side::TopLeft, Side::TopLeft),
+        (_, true) => (Side::LeftDown, Side::LeftUp),
+        (_, false) => (Side::LeftRight, Side::LeftLeft),
+    };
+    let toward = |side: Side| {
+        let o = side.out();
+        o[0] * normal[0] + o[1] * normal[1]
+    };
+    if toward(second) > toward(first) + 0.5 {
+        second
+    } else {
+        first
+    }
+}
+
 /// Every usable dimension in its view and row; the count of the ones
 /// left out (malformed, or measured along a direction no view shows).
 pub fn place(dims: &[CustomerDim]) -> (Vec<Placed>, usize) {
@@ -144,14 +191,7 @@ pub fn place(dims: &[CustomerDim]) -> (Vec<Placed>, usize) {
         };
         let along = on_paper(dir, d.direction);
         let horizontal = along[0].abs() >= along[1].abs();
-        let side = match (dir, horizontal) {
-            (Dir::Front, true) => Side::FrontUp,
-            (Dir::Front, false) => Side::FrontLeft,
-            (Dir::Top, true) => Side::TopDown,
-            (Dir::Top, false) => Side::TopLeft,
-            (_, true) => Side::LeftDown,
-            (_, false) => Side::LeftRight,
-        };
+        let side = side_of(dir, horizontal, on_paper(dir, d.normal));
         placed.push(Placed {
             side,
             row: 0,
@@ -166,14 +206,7 @@ pub fn place(dims: &[CustomerDim]) -> (Vec<Placed>, usize) {
         let (ta, tb): (f64, f64) = (a.values.iter().sum(), b.values.iter().sum());
         ta.total_cmp(&tb)
     });
-    for side in [
-        Side::FrontUp,
-        Side::FrontLeft,
-        Side::TopDown,
-        Side::TopLeft,
-        Side::LeftDown,
-        Side::LeftRight,
-    ] {
+    for side in SIDES {
         let mut row = 0;
         for p in placed.iter_mut().filter(|p| p.side == side) {
             row += 1;
@@ -247,6 +280,33 @@ mod tests {
         assert!(sides.contains(&Side::FrontUp));
         assert!(sides.contains(&Side::FrontLeft));
         assert!(sides.contains(&Side::LeftDown) || sides.contains(&Side::TopLeft));
+    }
+
+    #[test]
+    fn a_size_stands_on_the_side_its_normal_points_to_where_there_is_room() {
+        let near = dim(
+            vec![[0.0, 0.0, 0.0], [1500.0, 0.0, 0.0]],
+            [1.0, 0.0, 0.0],
+            [0.0, -1.0, 0.0],
+            vec![1500.0],
+        );
+        let mut far = near.clone();
+        far.points = vec![[1500.0, 3000.0, 0.0], [0.0, 3000.0, 0.0]];
+        far.direction = [-1.0, 0.0, 0.0];
+        far.normal = [0.0, 1.0, 0.0];
+        let side_leg = dim(
+            vec![[1500.0, 0.0, 0.0], [1500.0, 3000.0, 0.0]],
+            [0.0, 1.0, 0.0],
+            [1.0, 0.0, 0.0],
+            vec![3000.0],
+        );
+        let (placed, _) = place(&[near, far, side_leg]);
+        let sides: Vec<Side> = placed.iter().map(|p| p.side).collect();
+        assert!(
+            sides.contains(&Side::TopDown) && sides.contains(&Side::TopUp),
+            "{sides:?}"
+        );
+        assert!(sides.contains(&Side::TopLeft), "{sides:?}");
     }
 
     #[test]
