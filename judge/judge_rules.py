@@ -1047,6 +1047,10 @@ def r_a05(doc, pages):
         if p.kind != "subassembly":
             continue
         same = [k for k in ("weight", "extents") if p.fields.get(k) and p.fields.get(k) == whole.fields.get(k)]
+        # A sub-assembly can span the whole (a carport frame set by its foot plates): the same
+        # extents count only when the weight is the whole's too or missing.
+        if same == ["extents"] and re.search(r"\d", p.fields.get("weight", "")):
+            same = []
         if same:
             names = {"weight": "gewicht", "extents": "afmetingen"}
             out.append((p, "titelhoek geeft " + " en ".join(f"{names[k]} van het geheel ({p.fields[k]})" for k in same) + " in plaats van die van de deelsamenstelling"))
