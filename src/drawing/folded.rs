@@ -1338,6 +1338,8 @@ fn plan_views(
             .collect();
         feat.max = max;
         let mut mids: Vec<[P2; 2]> = Vec::new();
+        let round_end = super::bar::solid_round(solid)
+            && super::bar::extrusion(solid).is_some_and(|ax| dot(ax, b.d).abs() > 0.9999);
         for axis in 0..2 {
             let axis_w = if axis == 0 { b.r } else { b.u };
             let ords = if axis == 0 {
@@ -1380,6 +1382,11 @@ fn plan_views(
                 if !along {
                     mid_holes(ords, axis, axis_w, ax, max, &mut mids);
                 }
+            }
+            // A bolt head or a nut seen along its axis: its diameter
+            // says it all.
+            if round_end {
+                ords.clear();
             }
             ords.retain(|o| registry.claim(axis_w, o.value + min[axis]));
         }
@@ -1629,12 +1636,26 @@ fn plan_views(
         } else {
             b
         };
-        // Only the zone's faces: the flange between its bends.
+        // Only the zone's faces: the flange between its bends, with the
+        // walls of its holes, so a hole's rim is an edge between two
+        // faces and drawn as one.
+        let edges_of = |f: &crate::view::Face| -> Vec<usize> {
+            f.loops.iter().flatten().map(|le| le.edge).collect()
+        };
+        let zone_edges: std::collections::HashSet<usize> = solid
+            .faces
+            .iter()
+            .filter(|f| f.zone_id == fl.zone)
+            .flat_map(edges_of)
+            .collect();
         let part = Solid {
             faces: solid
                 .faces
                 .iter()
-                .filter(|f| f.zone_id == fl.zone)
+                .filter(|f| {
+                    f.zone_id == fl.zone
+                        || (f.role == "wall" && edges_of(f).iter().any(|e| zone_edges.contains(e)))
+                })
                 .cloned()
                 .collect(),
             ..solid.clone()
@@ -2432,7 +2453,7 @@ fn notes(a: &Analysis, minor: usize, lang: Lang) -> Vec<String> {
         }
         v.push(lang.t("angle_note").to_string());
     }
-    if minor > 0 && a.wall.is_none() {
+    if minor > 0 && a.wall.is_none() && !a.bends.is_empty() {
         v.push(lang.t("minor_note_folded").to_string());
     }
     v
