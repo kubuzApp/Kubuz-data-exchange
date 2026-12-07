@@ -90,6 +90,7 @@ Hoe een ronde loopt: [`LOOP.md`](LOOP.md).
 |---|---|---|---|
 | T01 | Een trap wordt bemaat volgens DIN 18065: treden genummerd langs de looplijn, optrede en aantrede als maatketting, hellingshoek, tredebreedte, staplengte 2 × optrede + aantrede, vloer- en bordeslijnen, spijlafstand en verdiepingshoogte. | auto | 2026-12-07 |
 | T02 | Alle optredes van een trap zijn even hoog, ook de eerste (op 5 mm na); de optredeketting loopt van de vloer tot de aankomst. | visueel | 2026-12-07 |
+| T03 | De handregel en de knieregels van de eerste trap beginnen in het vlak van de voorkant van de eerste trede: niet ervoor, niet erachter (aanzicht van de trap). | visueel | 2026-12-07 |
 
 ## Bronnen
 
