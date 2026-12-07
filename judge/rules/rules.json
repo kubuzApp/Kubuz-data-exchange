@@ -47,6 +47,6 @@
     {"id": "A07", "group": "samenstelling", "check": "auto", "since": "2026-12-07", "rule": "De samenstelling vermeldt de uitvoeringsklasse (EN 1090-2), de lasklasse (ISO 5817), de standaard keelnaad, de afwerking met kleur, het totaalgewicht en de te behandelen oppervlakte."},
     {"id": "T01", "group": "trap", "check": "auto", "since": "2026-12-07", "rule": "Een trap wordt bemaat volgens DIN 18065: treden genummerd langs de looplijn, optrede en aantrede als maatketting, hellingshoek, tredebreedte, staplengte 2 × optrede + aantrede, vloer- en bordeslijnen, spijlafstand en verdiepingshoogte."},
     {"id": "T02", "group": "trap", "check": "visual", "since": "2026-12-07", "rule": "Alle optredes van een trap zijn even hoog, ook de eerste (op 5 mm na); de optredeketting loopt van de vloer tot de aankomst."},
-    {"id": "T03", "group": "trap", "check": "visual", "since": "2026-12-07", "rule": "De handregel en de knieregels van de eerste trap beginnen in het vlak van de voorkant van de eerste trede: niet ervoor, niet erachter (aanzicht van de trap)."}
+    {"id": "T03", "group": "trap", "check": "visual", "since": "2026-12-07", "rule": "De handregel en de knieregels van de eerste trap beginnen in het vlak van de voorkant van de eerste trede: niet ervoor, niet erachter (aanzicht van de trap). Geldt niet voor de binnentrap: daar staat de eerste paal op de wang en blijft de leuning zoals hij is (Dennis, 2026-12-07)."}
   ]
 }
