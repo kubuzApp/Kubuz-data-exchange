@@ -26,6 +26,10 @@ pub struct View {
     /// Tiling texture sets a part can name with `texture` (GLB and USDZ).
     #[serde(default)]
     pub textures: Vec<Texture>,
+    /// The shop's press brake, for the proposed bend sequence of each
+    /// DXF blank; a generic set when absent.
+    #[serde(default)]
+    pub press_brake: Option<crate::bending::PressBrake>,
 }
 
 /// One tiling texture set, laid on box-projected UVs in the solid's own

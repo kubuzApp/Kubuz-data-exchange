@@ -223,7 +223,7 @@ fn sampled(seg: &Seg) -> Vec<P2> {
     }
 }
 
-pub(super) fn polygon(segs: &[Seg]) -> Vec<P2> {
+pub(crate) fn polygon(segs: &[Seg]) -> Vec<P2> {
     let mut out: Vec<P2> = Vec::new();
     for seg in segs {
         for p in sampled(seg) {
@@ -238,7 +238,7 @@ pub(super) fn polygon(segs: &[Seg]) -> Vec<P2> {
     out
 }
 
-pub(super) fn area(poly: &[P2]) -> f64 {
+pub(crate) fn area(poly: &[P2]) -> f64 {
     (0..poly.len())
         .map(|i| {
             let (a, b) = (poly[i], poly[(i + 1) % poly.len()]);

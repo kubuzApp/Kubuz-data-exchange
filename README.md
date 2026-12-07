@@ -101,6 +101,29 @@ blank as it can, read from the outer skin. When nothing fits, the file has
 no marking and `engraved` is false. Parts that share a blank share a file,
 so the first part's `engrave` decides.
 
+### Bend sequence
+
+Each file with bends carries `bendPlan`, a proposed bend sequence for the
+press brake in the view's `pressBrake` (a generic brake when absent; see
+`PressBrake` in the npm types). It is a proposal, not a press programme:
+
+1. Per bend, the die nearest V = 8 × t whose shoulders both flanges still
+   rest on at the end of the stroke (flange from the bend's centre line at
+   least `V / 2 / cos(fold / 2)`), holes closer than 2 × t to the tangent
+   line, a bend longer than the bed and no straight edge for the back gauge.
+2. When every bend runs parallel (L, U, Z, hat, rims), an order: bends on
+   one line with the same fold are one stroke, outer strokes first, then
+   the one that keeps the sheet the same side up. Each stroke is checked
+   in the part's cross-section against the punch, the upper beam, the die
+   and the lower beam at a third, two thirds and the end of the stroke; a
+   dead end steps back.
+3. Bends in two directions (trays, boxes): step 1 only, status `manual`.
+
+`status` is `planned`, `manual` or `blocked`; `steps` list the strokes
+(`bends`, `angleDeg`, `direction`, `die`, `turn` when the sheet is turned
+over); `findings` carry a fixed `code` with its numbers. The drawing's bend
+table and the bend list show each bend's step.
+
 A countersunk through hole cuts its bore on `CUT` and has its countersink's
 circle on a mill layer. Each file's `mills` lists, in the order of their
 outlines, the mill's `id`, `entry` (`outer` or `inner`), `through`, `depth`
