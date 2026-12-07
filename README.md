@@ -293,7 +293,7 @@ stands next to the view and the coordinates are written past it.
 **Bars, tubes and sections** (every skin face a plane holding one
 direction or a cylinder about it: a flat bar, a square or round bar, a
 hollow section, an angle, a channel, cut square or on a mitre) all get the
-same sheet (`bar.rs`, 0.22.0): the bar lies along the sheet, seen where
+same sheet (`bar.rs`, 0.23.0): the bar lies along the sheet, seen where
 its mitres show their true angle (a second view when they lie in other
 planes), with the length over the long points, the saw angle against the
 length and against square at each cut, the holes from the left end and the
@@ -391,7 +391,7 @@ back; the dossier has bookmarks and page labels (`Voorblad`, `Pos 1`,
 `Pos 2`, …), and it is small: about 20 KB for the font and 1 to 3 KB a
 sheet, fully vector.
 
-**Stairs** (`stair.rs`, 0.22.0): three or more flat parts of one position
+**Stairs** (`stair.rs`, 0.23.0): three or more flat parts of one position
 whose centres climb by one step (the same rise and going each time) are a
 flight; a dog-leg stair is one position cut where the step changes, and a
 steel tray under a wooden tread gives way to the tread. Per DIN 18065 the
@@ -408,7 +408,7 @@ the rise chains and in the remarks. The remarks say each
 flight in words: treads, rise, going, pitch, the step length 2 × rise +
 going and the tread size.
 
-**Bought parts and weights** (0.22.0): a view part with `"bought": true`
+**Bought parts and weights** (0.23.0): a view part with `"bought": true`
 (a grating, a stock tread) is ordered, not made. It keeps its row in the
 parts list, with `Aankoop` in the material column and its size as ordered,
 longest side first, but it gets no sheet, no line in the laser list and

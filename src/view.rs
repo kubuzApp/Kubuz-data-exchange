@@ -382,7 +382,7 @@ pub struct Part {
     pub neutral: bool,
     /// A bought part (a grating, a stock article): the drawings list it
     /// with its name and order size, draw no sheet for it and leave it out
-    /// of the laser list and the DXF (0.22.0).
+    /// of the laser list and the DXF (0.23.0).
     #[serde(default)]
     pub bought: bool,
     /// Its weight per piece in kg, when the app knows it (a bought part's
