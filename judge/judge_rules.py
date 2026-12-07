@@ -530,8 +530,12 @@ def centre_lines(p):
     """Lines that work as centre lines: through a circle's centre and past
     its rim on both sides, or along the axis of a bar or tube."""
     out = []
+    kb = key_box(p)
     for s in p.strokes:
         if s.width > 0.3 or p.in_title_block(*s.a):
+            continue
+        # The key picture is a small isometric of the whole: its thin lines are outlines, not axes.
+        if in_box(((s.a[0] + s.b[0]) / 2, (s.a[1] + s.b[1]) / 2), kb):
             continue
         hit = False
         for c in p.circles:
