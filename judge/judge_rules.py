@@ -374,13 +374,52 @@ def view_strokes(p, boxes=()):
     return out
 
 
+SCALE = re.compile(r"\b1\s?:\s?(\d+(?:[.,]\d+)?)\b")
+# The drawing module's scale ladders (src/drawing/sheet.rs), as 1:N.
+PART_LADDER = (0.2, 0.5, 1, 2, 3, 4, 5, 6, 8, 10, 12, 15, 20, 25, 30, 40, 50, 75, 100)
+OVERVIEW_LADDER = (0.2, 0.5, 1, 2, 5, 10, 15, 20, 25, 30, 40, 50, 75, 100, 200)
+
+
+def sheet_scale(p):
+    """The scale 1:N written in the title block, or None."""
+    if p.title_block is None:
+        return None
+    for sp in p.spans:
+        cx, cy = (sp.x0 + sp.x1) / 2, (sp.y0 + sp.y1) / 2
+        if p.in_title_block(cx, cy):
+            m = SCALE.search(sp.text)
+            if m:
+                return float(m.group(1).replace(",", "."))
+    return None
+
+
+def at_largest_scale(p, box):
+    """True when the next larger step of the scale ladder would not fit the
+    picture inside the frame (3 mm margin each side): then a low fill is the
+    best the sheet can do. Generous: the title block and tables are not
+    taken off, so a picture that would only just fit still counts as fitting."""
+    n = sheet_scale(p)
+    if not n:
+        return False
+    ladder = PART_LADDER if p.kind == "part" else OVERVIEW_LADDER
+    larger = [s for s in ladder if s < n - 1e-6]
+    if not larger:
+        return True
+    f = n / max(larger)
+    fx0, fy0, fx1, fy1 = p.frame
+    return (box[2] - box[0]) * f > fx1 - fx0 - 6 or (box[3] - box[1]) * f > fy1 - fy0 - 6
+
+
 def r_k05(doc, pages):
     out = []
     for p in pages:
         if p.kind not in ("part", "assembly", "subassembly", "arrangement") or p.frame is None or p.title_block is None:
             continue
         tabs = tables(p)
-        strokes = [s for s in view_strokes(p, tabs) if s.grey <= 0.3]
+        # A sub-assembly sheet shows its group in black inside the grey rest:
+        # the picture is the whole of it, grey context included.
+        grey_max = 0.8 if p.kind == "subassembly" else 0.3
+        strokes = [s for s in view_strokes(p, tabs) if s.grey <= grey_max]
         if not strokes:
             continue
         xs = [v[0] for s in strokes for v in (s.a, s.b)]
@@ -392,7 +431,7 @@ def r_k05(doc, pages):
             out.append((p, f"tekening op {gap:.1f} mm van de kader (marge minstens 3 mm)", [(bx0, by0, bx1, by1)]))
         free = (fx1 - fx0) * (fy1 - fy0) - (p.title_block[2] - p.title_block[0]) * (p.title_block[3] - p.title_block[1])
         fill = (bx1 - bx0) * (by1 - by0) / free
-        if fill < 0.12:
+        if fill < 0.12 and not at_largest_scale(p, (bx0, by0, bx1, by1)):
             out.append((p, f"tekening vult {fill * 100:.0f} % van het blad (veel wit)", [(bx0, by0, bx1, by1)]))
     return out
 
