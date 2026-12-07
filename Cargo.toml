@@ -1,6 +1,6 @@
 [package]
 name = "kubuz-data-exchange"
-version = "0.21.0"
+version = "0.21.1"
 edition = "2021"
 description = "File formats (STEP AP214, DXF flat patterns, PDF drawings, GLB, STL, OBJ, USDZ) from the Kubuz kernel's exact-geometry view"
 license = "MIT"
