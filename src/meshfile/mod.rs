@@ -17,11 +17,16 @@
 //! A solid without a `mesh` (an exact B-rep) is skipped with a reason, and
 //! so are the parts that use it: the app sends the kernel's triangles.
 
+mod cutout;
 pub mod glb;
 pub mod obj;
 pub mod stl;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod tests_cutout;
+#[cfg(test)]
+mod tests_textures;
 pub mod usdz;
 
 use std::collections::HashMap;
@@ -40,7 +45,7 @@ pub enum Format {
 }
 
 /// `{ "format": "glb" | "stl" | "obj" | "usdz", "name": "…", "lang": "nl",
-/// "anchoring": "floor" | "wall" }`.
+/// "anchoring": "floor" | "wall", "share": true }`.
 #[derive(Clone, Debug, Deserialize)]
 pub struct Options {
     pub format: Format,
@@ -54,6 +59,11 @@ pub struct Options {
     /// wall. Missing leaves the file without an anchor.
     #[serde(default)]
     pub anchoring: Option<Anchoring>,
+    /// GLB and USDZ: equal parts share one mesh (same solid, same look,
+    /// turned or moved only) instead of each carrying its own copy. For AR,
+    /// where the file has to be small; an export to edit keeps them apart.
+    #[serde(default)]
+    pub share: bool,
 }
 
 /// The real surface an AR viewer looks for before it shows the product.
@@ -112,6 +122,10 @@ pub struct SceneMesh {
     /// Unit normals per vertex, or empty.
     pub normals: Vec<P3>,
     pub triangles: Vec<[u32; 3]>,
+    /// One coordinate per vertex on the solid's cutout mask, or empty.
+    pub uvs: Vec<[f64; 2]>,
+    /// Index in [`Scene::cutouts`]: the holes drawn by texture.
+    pub cutout: Option<usize>,
 }
 
 /// A look: colour, metalness and roughness.
@@ -124,6 +138,41 @@ pub struct SceneMaterial {
     pub roughness: f64,
     /// 1 is opaque, lower is seen through (glass).
     pub opacity: f64,
+    /// Index in [`Scene::textures`].
+    pub texture: Option<usize>,
+    /// Index in [`Scene::cutouts`]: a mask that punches holes, laid on the
+    /// mesh's own `uvs` (the tiling texture is then left off).
+    pub cutout: Option<usize>,
+}
+
+/// An image ready to embed.
+#[derive(Clone, Debug, PartialEq)]
+pub struct SceneImage {
+    pub mime: &'static str,
+    pub data: Vec<u8>,
+}
+
+impl SceneImage {
+    pub fn extension(&self) -> &'static str {
+        if self.mime == "image/png" {
+            "png"
+        } else {
+            "jpg"
+        }
+    }
+}
+
+/// A texture set ready to write: images decoded, the tiling in UV units.
+#[derive(Clone, Debug, PartialEq)]
+pub struct SceneTexture {
+    pub id: String,
+    pub base_color: Option<SceneImage>,
+    pub normal: Option<SceneImage>,
+    pub roughness: Option<SceneImage>,
+    /// Tiles per metre: the UVs are metres.
+    pub repeat: f64,
+    pub rotation_deg: f64,
+    pub normal_scale: f64,
 }
 
 /// A part ready to write: which mesh, which look, where.
@@ -166,8 +215,33 @@ impl ScenePart {
             group: None,
             group_name: None,
             arrangement: None,
+            texture: None,
+            formed: None,
+            neutral: false,
         };
         p.pose() == Pose::Rotation
+    }
+
+    /// Whether the writers place the part's own mesh with its matrix rather
+    /// than bake it: a rotation, and with `share` also a rotation times a
+    /// uniform scale (a maquette), which every viewer draws right. A mirror
+    /// image is always baked: not every viewer turns its faces round.
+    pub fn keeps_mesh(&self, share: bool) -> bool {
+        if self.is_rotation() {
+            return true;
+        }
+        share && view::det3(self.matrix) > 0.0 && {
+            let m = self.matrix;
+            let col = |j: usize| [m[0][j], m[1][j], m[2][j]];
+            let dot = |a: P3, b: P3| a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+            let scale = dot(col(0), col(0)).sqrt();
+            let tol = 1e-9 * scale.max(1.0);
+            (dot(col(1), col(1)).sqrt() - scale).abs() <= tol
+                && (dot(col(2), col(2)).sqrt() - scale).abs() <= tol
+                && [(0, 1), (1, 2), (0, 2)]
+                    .iter()
+                    .all(|&(i, j)| dot(col(i), col(j)).abs() <= tol * scale)
+        }
     }
 
     /// A point of the part's mesh in the view's frame.
@@ -188,6 +262,9 @@ impl ScenePart {
 pub struct Scene {
     pub meshes: Vec<SceneMesh>,
     pub materials: Vec<SceneMaterial>,
+    pub textures: Vec<SceneTexture>,
+    /// Cutout masks as PNG, white with the holes clear.
+    pub cutouts: Vec<SceneImage>,
     pub parts: Vec<ScenePart>,
     pub skipped: Vec<(String, String)>,
 }
@@ -203,10 +280,60 @@ impl Scene {
             return Err(format!("units must be mm, not {:?}", view.units));
         }
         let mut scene = Scene::default();
+        let mut texture_at: HashMap<&str, usize> = HashMap::new();
+        for t in &view.textures {
+            let image = |i: &Option<view::Image>,
+                         what: &str|
+             -> Result<Option<SceneImage>, String> {
+                i.as_ref()
+                    .map(|i| scene_image(i).map_err(|e| format!("texture {}: {what}: {e}", t.id)))
+                    .transpose()
+            };
+            if !(t.repeat.is_finite() && t.repeat > 0.0) {
+                return Err(format!(
+                    "texture {}: repeat {} is not above 0",
+                    t.id, t.repeat
+                ));
+            }
+            scene.textures.push(SceneTexture {
+                id: t.id.clone(),
+                base_color: image(&t.base_color, "baseColor")?,
+                normal: image(&t.normal, "normal")?,
+                roughness: image(&t.roughness, "roughness")?,
+                repeat: t.repeat,
+                rotation_deg: if t.rotation_deg.is_finite() {
+                    t.rotation_deg
+                } else {
+                    0.0
+                },
+                normal_scale: if t.normal_scale.is_finite() {
+                    t.normal_scale
+                } else {
+                    1.0
+                },
+            });
+            texture_at.insert(t.id.as_str(), scene.textures.len() - 1);
+        }
         let mut by_solid: HashMap<&str, Option<usize>> = HashMap::new();
         for solid in &view.solids {
             let slot = match solid_mesh(solid) {
-                Ok(mesh) => {
+                Ok(mut mesh) => {
+                    mesh.cutout = match cutout::cutout_png(solid, mesh.positions.len()) {
+                        Ok(Some(png)) => {
+                            scene.cutouts.push(png);
+                            Some(scene.cutouts.len() - 1)
+                        }
+                        Ok(None) => None,
+                        Err(message) => {
+                            scene
+                                .skipped
+                                .push((format!("{} cutout", solid.id), message));
+                            None
+                        }
+                    };
+                    if mesh.cutout.is_none() {
+                        mesh.uvs.clear();
+                    }
                     scene.meshes.push(mesh);
                     Some(scene.meshes.len() - 1)
                 }
@@ -240,6 +367,9 @@ impl Scene {
                     group: None,
                     group_name: None,
                     arrangement: None,
+                    texture: None,
+                    formed: None,
+                    neutral: false,
                 })
                 .collect();
             &implicit
@@ -265,7 +395,22 @@ impl Scene {
                 ));
                 continue;
             }
-            let material = scene.material_for(part)?;
+            let texture = match &part.texture {
+                None => None,
+                Some(id) => Some(
+                    *texture_at
+                        .get(id.as_str())
+                        .ok_or_else(|| format!("part {}: no texture {id:?}", part.id))?,
+                ),
+            };
+            // A set without images (an app that could not read them) is a plain look.
+            let texture = texture.filter(|&t| {
+                let set = &scene.textures[t];
+                set.base_color.is_some() || set.normal.is_some() || set.roughness.is_some()
+            });
+            let cutout = scene.meshes[mesh].cutout;
+            let material =
+                scene.material_for(part, if cutout.is_some() { None } else { texture }, cutout)?;
             let group = part.group.as_ref().map(|g| {
                 let label = name_in(&part.group_name, lang).unwrap_or_else(|| g.clone());
                 (g.clone(), label)
@@ -293,7 +438,12 @@ impl Scene {
         Ok(scene)
     }
 
-    fn material_for(&mut self, part: &Part) -> Result<usize, String> {
+    fn material_for(
+        &mut self,
+        part: &Part,
+        texture: Option<usize>,
+        cutout: Option<usize>,
+    ) -> Result<usize, String> {
         let unit_range = |v: Option<f64>, default: f64, what: &str| -> Result<f64, String> {
             match v {
                 None => Ok(default),
@@ -307,6 +457,8 @@ impl Scene {
             metalness: unit_range(part.metalness, DEFAULT_METALNESS, "metalness")?,
             roughness: unit_range(part.roughness, DEFAULT_ROUGHNESS, "roughness")?,
             opacity: unit_range(part.opacity, 1.0, "opacity")?,
+            texture,
+            cutout,
         };
         if let Some(i) = self.materials.iter().position(|m| *m == look) {
             return Ok(i);
@@ -370,11 +522,105 @@ fn solid_mesh(solid: &view::Solid) -> Result<SceneMesh, String> {
     } else {
         Vec::new()
     };
+    let uvs = if mesh.uvs.len() == n && mesh.uvs.iter().flatten().all(|x| x.is_finite()) {
+        mesh.uvs.clone()
+    } else {
+        Vec::new()
+    };
     Ok(SceneMesh {
         positions: mesh.vertices.clone(),
         normals,
         triangles,
+        uvs,
+        cutout: None,
     })
+}
+
+fn scene_image(image: &view::Image) -> Result<SceneImage, String> {
+    let mime = match image.mime.as_str() {
+        "image/png" => "image/png",
+        "image/jpeg" | "image/jpg" => "image/jpeg",
+        other => return Err(format!("{other:?} is not image/png or image/jpeg")),
+    };
+    let data = unbase64(&image.data)?;
+    let magic_ok = match mime {
+        "image/png" => data.starts_with(b"\x89PNG"),
+        _ => data.starts_with(&[0xFF, 0xD8]),
+    };
+    if !magic_ok {
+        return Err(format!("data is not a {mime}"));
+    }
+    Ok(SceneImage { mime, data })
+}
+
+/// Standard base64 (with or without padding, whitespace ignored).
+pub fn unbase64(text: &str) -> Result<Vec<u8>, String> {
+    let mut out = Vec::with_capacity(text.len() / 4 * 3);
+    let mut acc = 0u32;
+    let mut bits = 0;
+    for c in text.bytes() {
+        let v = match c {
+            b'A'..=b'Z' => c - b'A',
+            b'a'..=b'z' => c - b'a' + 26,
+            b'0'..=b'9' => c - b'0' + 52,
+            b'+' => 62,
+            b'/' => 63,
+            b'=' => break,
+            b' ' | b'\n' | b'\r' | b'\t' => continue,
+            _ => return Err("data is not base64".into()),
+        };
+        acc = (acc << 6) | u32::from(v);
+        bits += 6;
+        if bits >= 8 {
+            bits -= 8;
+            out.push((acc >> bits) as u8);
+            acc &= (1 << bits) - 1;
+        }
+    }
+    Ok(out)
+}
+
+/// Texture coordinates in metres, box-projected in the solid's own frame
+/// (millimetres, Z up) the way the app's viewer lays them after turning the
+/// kernel's Z up into Y up: a face looks along its strongest normal axis.
+/// `v` grows upwards (USD); glTF writes `-v`.
+pub fn box_uvs(mesh: &SceneMesh) -> Vec<[f64; 2]> {
+    let normals = if mesh.normals.len() == mesh.positions.len() {
+        mesh.normals.clone()
+    } else {
+        let mut acc = vec![[0.0; 3]; mesh.positions.len()];
+        for t in &mesh.triangles {
+            let [a, b, c] = t.map(|i| mesh.positions[i as usize]);
+            let u = [0, 1, 2].map(|k| b[k] - a[k]);
+            let w = [0, 1, 2].map(|k| c[k] - a[k]);
+            let n = [
+                u[1] * w[2] - u[2] * w[1],
+                u[2] * w[0] - u[0] * w[2],
+                u[0] * w[1] - u[1] * w[0],
+            ];
+            for &i in t {
+                for k in 0..3 {
+                    acc[i as usize][k] += n[k];
+                }
+            }
+        }
+        acc
+    };
+    mesh.positions
+        .iter()
+        .zip(&normals)
+        .map(|(p, n)| {
+            let [x, y, z] = p.map(|c| c / 1000.0);
+            let [ax, ay, az] = n.map(f64::abs);
+            if ax >= ay && ax >= az {
+                [-y, z]
+            } else if az >= ax && az >= ay {
+                [x, -y]
+            } else {
+                [x, z]
+            }
+        })
+        .collect()
 }
 
 pub fn len(v: P3) -> f64 {
@@ -408,7 +654,7 @@ pub fn write_mesh(view: &View, options: &Options) -> Result<MeshOut, String> {
         Format::Glb => vec![MeshFile {
             name: format!("{}.glb", options.name),
             mime: "model/gltf-binary",
-            data: glb::write_glb(&scene, &options.name)?,
+            data: glb::write_glb(&scene, &options.name, options.share)?,
         }],
         Format::Stl => vec![MeshFile {
             name: format!("{}.stl", options.name),
@@ -433,7 +679,7 @@ pub fn write_mesh(view: &View, options: &Options) -> Result<MeshOut, String> {
         Format::Usdz => vec![MeshFile {
             name: format!("{}.usdz", options.name),
             mime: "model/vnd.usdz+zip",
-            data: usdz::write_usdz(&scene, &options.name, options.anchoring)?,
+            data: usdz::write_usdz(&scene, &options.name, options.anchoring, options.share)?,
         }],
     };
     Ok(MeshOut {

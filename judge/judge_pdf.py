@@ -1781,11 +1781,15 @@ def skin_shift(solid):
 
 
 def placed_points(view, part):
-    """The part's edge points in the world, its outer skin at its origin."""
+    """The part's edge points in the world, its outer skin at its origin;
+    a part with `formed` as made, one with `neutral` by its neutral plane."""
+    formed = part.get("formed")
+    if formed:
+        part = {**part, "solid": formed["solid"], "position": formed.get("position", [0, 0, 0]), "matrix": formed["matrix"]}
     solid = next(s for s in view["solids"] if s["id"] == part["solid"])
     m = part_rows(part)
     t = part.get("position", [0, 0, 0])
-    sh = skin_shift(solid)
+    sh = (0.0, 0.0, 0.0) if formed or part.get("neutral") else skin_shift(solid)
     return [
         tuple(m[i][0] * (p[0] + sh[0]) + m[i][1] * (p[1] + sh[1]) + m[i][2] * (p[2] + sh[2]) + t[i] for i in range(3))
         for p in solid_points(solid)

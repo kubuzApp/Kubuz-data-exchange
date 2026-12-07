@@ -221,6 +221,8 @@ const LABELS: &[(&str, [&str; 3])] = &[
             "Repères sur les sous-ensembles ; chaque nom renvoie à sa feuille.",
         ],
     ),
+    ("exploded", ["EXPLOSIETEKENING", "EXPLODED VIEW", "VUE ÉCLATÉE"]),
+    ("exploded_title", ["Explosietekening", "Exploded view", "Vue éclatée"]),
     ("assembly_title", ["Samenstelling en stuklijst", "Assembly and parts list", "Ensemble et nomenclature"]),
     ("bom", ["STUKLIJST", "PARTS LIST", "NOMENCLATURE"]),
     ("arrangement", ["SAMENSTELLINGSTEKENING", "GENERAL ARRANGEMENT", "PLAN D'ENSEMBLE"]),
@@ -268,6 +270,22 @@ const LABELS: &[(&str, [&str; 3])] = &[
             "Stuktekeningen in productievolgorde: eerst enkel laser, dan laser en plooien; daarbinnen per materiaal en dikte.",
             "Detail drawings in production order: laser only first, then laser and bending; within that by material and thickness.",
             "Dessins de définition dans l'ordre de production : laser seul d'abord, puis laser et pliage ; ensuite par matériau et épaisseur.",
+        ],
+    ),
+    (
+        "approval_note",
+        [
+            "Ter goedkeuring. Controleer de maten en de uitvoering; na uw akkoord tekenen we elk stuk voor de werkplaats.",
+            "For approval. Check the dimensions and the design; once approved we draw every part for the workshop.",
+            "Pour approbation. Vérifiez les cotes et l'exécution ; après votre accord nous dessinons chaque pièce pour l'atelier.",
+        ],
+    ),
+    (
+        "approval_balloon_note",
+        [
+            "Positienummers volgens de stuklijst.",
+            "Item numbers as in the parts list.",
+            "Repères selon la nomenclature.",
         ],
     ),
     (

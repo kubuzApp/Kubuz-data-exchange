@@ -83,6 +83,13 @@ export type DrawingMeta = {
   tolerances?: string;
   /** The owner's logo as SVG path data (M L H V C S Q T Z; no arcs), drawn in the title block. */
   logo?: { width: number; height: number; paths: { d: string; fill?: string }[] };
+  /**
+   * `workshop` (default): the production dossier. `approval` (0.17.0): the drawing a customer
+   * signs off with an offer, the general arrangement (three views with the overall sizes) and the
+   * assembly with balloons and a parts list without blank sizes; no cover, lists or part sheets.
+   * A part without a flat pattern is drawn as its solid there instead of being skipped.
+   */
+  profile?: 'workshop' | 'approval';
 };
 
 export type DrawingDimension = {
@@ -497,8 +504,14 @@ function base64ToBytes(b64: string): Uint8Array {
  * of the parts. STL is one merged body in
  * millimetres, Z up. OBJ is millimetres, Y up, one object per part, with an
  * MTL. USDZ is metres and Y up with the same tree as GLB and every part its
- * own mesh, for AR Quick Look on an iPhone or iPad. An exact solid has no triangles and is listed under `skipped`, with
- * the parts that use it.
+ * own mesh, for AR Quick Look on an iPhone or iPad. A part may name a tiling
+ * set of the view's `textures` (`{ id, baseColor?, normal?, roughness?,
+ * repeat, rotationDeg, normalScale }`, images PNG or JPEG in base64): GLB and
+ * USDZ then carry box-projected UVs (metres) and the images. A solid may carry
+ * `cutout: { width, height, mask }` (0.18.0: one byte per pixel in base64, 0 a
+ * hole) on `mesh.uvs` (0..1, one per vertex): GLB and USDZ punch those holes
+ * by texture (`alphaMode: MASK`, `opacityThreshold`). An exact solid has
+ * no triangles and is listed under `skipped`, with the parts that use it.
  */
 export async function exportMesh(
   view: object | string,

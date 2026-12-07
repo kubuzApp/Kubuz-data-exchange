@@ -19,11 +19,13 @@ use crate::dxf::{blank, Skipped};
 use crate::pdf::{Doc, DocInfo};
 use crate::view::{Pose, View, P3};
 
+pub mod approval;
 pub mod arrangement;
 pub mod assembly;
 pub mod balloons;
 pub mod bays;
 pub mod dims;
+pub mod exploded;
 pub mod features;
 pub mod flat;
 pub mod folded;
@@ -72,6 +74,17 @@ pub struct Meta {
     /// The general tolerance note, e.g. `ISO 2768-mK`.
     pub tolerances: String,
     pub logo: Option<logo::Logo>,
+    /// `workshop` (default): the production dossier. `approval`: the
+    /// drawing a customer signs off with the offer, the general
+    /// arrangement and the assembly with its parts list, no lists or part
+    /// sheets for the workshop (0.16.0).
+    pub profile: String,
+}
+
+impl Meta {
+    pub fn is_approval(&self) -> bool {
+        self.profile == "approval"
+    }
 }
 
 impl Default for Meta {
@@ -92,6 +105,7 @@ impl Default for Meta {
             language: "nl".into(),
             tolerances: "ISO 2768-mK".into(),
             logo: None,
+            profile: "workshop".into(),
         }
     }
 }
@@ -204,6 +218,8 @@ pub fn write_drawings(view: &View, meta: &Meta) -> Result<DrawingsExport, String
         matrix: [P3; 3],
         position: P3,
         tag: Option<crate::view::Arrangement>,
+        formed: Option<crate::view::Formed>,
+        neutral: bool,
     }
     let parts: Vec<PartRef> = if view.parts.is_empty() {
         view.solids
@@ -221,6 +237,8 @@ pub fn write_drawings(view: &View, meta: &Meta) -> Result<DrawingsExport, String
                 matrix: [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]],
                 position: [0.0; 3],
                 tag: None,
+                formed: None,
+                neutral: false,
             })
             .collect()
     } else {
@@ -236,6 +254,16 @@ pub fn write_drawings(view: &View, meta: &Meta) -> Result<DrawingsExport, String
                     ))
                 }
             };
+            if let Some(f) = &p.formed {
+                let mut q = p.clone();
+                q.matrix = Some(f.matrix);
+                if q.pose() == Pose::Other {
+                    return Err(format!(
+                        "part {}: formed matrix must be a rotation, a mirror image or a uniform scale",
+                        p.id
+                    ));
+                }
+            }
             let group = p.group.clone().unwrap_or_default();
             v.push(PartRef {
                 id: p.id.clone(),
@@ -251,11 +279,25 @@ pub fn write_drawings(view: &View, meta: &Meta) -> Result<DrawingsExport, String
                 matrix: p.rows(),
                 position: p.position,
                 tag: p.arrangement,
+                formed: p.formed.clone(),
+                neutral: p.neutral,
             });
         }
         v
     };
 
+    // The approval drawing draws a part that only came as a mesh (a
+    // bought part, a glTF model) from its planar faces.
+    let baked: Vec<Option<crate::view::Solid>> = view
+        .solids
+        .iter()
+        .map(|s| match &s.mesh {
+            Some(m) if meta.is_approval() && s.faces.is_empty() => {
+                crate::mesh::mesh_to_brep(&s.id, m).ok()
+            }
+            _ => None,
+        })
+        .collect();
     // Group the parts by blank, keeping the view's order.
     struct Group {
         part_ids: Vec<String>,
@@ -268,8 +310,17 @@ pub fn write_drawings(view: &View, meta: &Meta) -> Result<DrawingsExport, String
         scale: f64,
         material: String,
         thickness: f64,
-        /// Instances: placement and layout tag of each part.
-        placed: Vec<([P3; 3], P3, Option<crate::view::Arrangement>)>,
+        placed: Vec<Placed>,
+    }
+    /// One part of a group: its placement and layout tag, the part as
+    /// made when the view gives it (solid index and pose), and whether
+    /// its pose places the neutral plane.
+    struct Placed {
+        matrix: [P3; 3],
+        position: P3,
+        tag: Option<crate::view::Arrangement>,
+        formed: Option<(usize, [P3; 3], P3)>,
+        neutral: bool,
     }
     let mut groups: Vec<Group> = Vec::new();
     // The sub-assemblies in the view's order: key and name.
@@ -284,6 +335,25 @@ pub fn write_drawings(view: &View, meta: &Meta) -> Result<DrawingsExport, String
                 assemblies.len() - 1
             }
         };
+        let formed = match &p.formed {
+            Some(f) => match view.solids.iter().position(|s| s.id == f.solid) {
+                Some(i) => Some((i, f.matrix, f.position)),
+                None => {
+                    return Err(format!(
+                        "part {} points at unknown formed solid {}",
+                        p.id, f.solid
+                    ))
+                }
+            },
+            None => None,
+        };
+        let placed = Placed {
+            matrix: p.matrix,
+            position: p.position,
+            tag: p.tag,
+            formed,
+            neutral: p.neutral,
+        };
         let key = (
             p.group.clone(),
             p.solid.clone(),
@@ -292,7 +362,7 @@ pub fn write_drawings(view: &View, meta: &Meta) -> Result<DrawingsExport, String
         );
         if let Some(&i) = by_blank.get(&key) {
             groups[i].part_ids.push(p.id);
-            groups[i].placed.push((p.matrix, p.position, p.tag));
+            groups[i].placed.push(placed);
             continue;
         }
         let Some(si) = view.solids.iter().position(|s| s.id == p.solid) else {
@@ -300,7 +370,7 @@ pub fn write_drawings(view: &View, meta: &Meta) -> Result<DrawingsExport, String
         };
         let solid = &view.solids[si];
         if solid.mesh.is_none() && folded::is_folded(solid) {
-            if p.mirror || (p.scale - 1.0).abs() > 1e-9 {
+            if !meta.is_approval() && (p.mirror || (p.scale - 1.0).abs() > 1e-9) {
                 skipped.push(Skipped {
                     id: p.id,
                     message: "a mirrored or scaled folded part is not drawn yet".into(),
@@ -308,17 +378,24 @@ pub fn write_drawings(view: &View, meta: &Meta) -> Result<DrawingsExport, String
                 continue;
             }
             by_blank.insert(key, groups.len());
+            // The approval drawing places the solid by its full matrix; the
+            // mirror flag only names it "mirror of" in the parts list.
+            let (mirror, scale) = if meta.is_approval() {
+                (p.mirror, p.scale)
+            } else {
+                (false, 1.0)
+            };
             groups.push(Group {
                 part_ids: vec![p.id],
                 name: p.name,
                 assembly,
                 blank: None,
                 solid: si,
-                mirror: false,
-                scale: 1.0,
+                mirror,
+                scale,
                 material: p.material,
                 thickness: p.thickness,
-                placed: vec![(p.matrix, p.position, p.tag)],
+                placed: vec![placed],
             });
             continue;
         }
@@ -335,13 +412,55 @@ pub fn write_drawings(view: &View, meta: &Meta) -> Result<DrawingsExport, String
                     scale: p.scale,
                     material: p.material,
                     thickness: p.thickness,
-                    placed: vec![(p.matrix, p.position, p.tag)],
+                    placed: vec![placed],
+                });
+            }
+            // The approval drawing shows the part as its solid: the
+            // customer sees it, only the workshop needs its blank.
+            Err(_) if meta.is_approval() => {
+                by_blank.insert(key, groups.len());
+                groups.push(Group {
+                    part_ids: vec![p.id],
+                    name: p.name,
+                    assembly,
+                    blank: None,
+                    solid: si,
+                    mirror: p.mirror,
+                    scale: p.scale,
+                    material: p.material,
+                    thickness: p.thickness,
+                    placed: vec![placed],
                 });
             }
             Err(message) => skipped.push(Skipped {
                 id: p.id,
                 message: format!("no flat pattern: {message}"),
             }),
+        }
+    }
+    // A part the approval picture cannot show (a mesh that would not bake
+    // into faces) keeps its parts-list row and is reported, never dropped silently.
+    if meta.is_approval() {
+        let faceless = |i: usize| {
+            baked[i]
+                .as_ref()
+                .unwrap_or(&view.solids[i])
+                .faces
+                .is_empty()
+        };
+        for g in &groups {
+            for (id, pl) in g.part_ids.iter().zip(&g.placed) {
+                let blind = match pl.formed {
+                    Some((fi, _, _)) => faceless(fi),
+                    None => g.blank.is_none() && faceless(g.solid),
+                };
+                if blind {
+                    skipped.push(Skipped {
+                        id: id.clone(),
+                        message: "in the parts list, not in the picture: no faces to draw".into(),
+                    });
+                }
+            }
         }
     }
     if groups.is_empty() {
@@ -447,29 +566,56 @@ pub fn write_drawings(view: &View, meta: &Meta) -> Result<DrawingsExport, String
     }
 
     // The assembly picture: every part placed as the view places it, a
-    // sheet part folded from its blank, anything else as its solid.
+    // sheet part folded from its blank, a part the view gives as made
+    // (rolled, a bent tube) as that, anything else as its solid.
     let mut instances = Vec::new();
     for (k, &gi) in order.iter().enumerate() {
         let g = &groups[gi];
-        for (m, p, tag) in &g.placed {
-            instances.push(assembly::Instance {
-                row: k,
-                // A plate without bends is its solid, thickness and
-                // holes included; a bent part is its blank folded.
-                shape: match &g.blank {
-                    Some(b) if !b.bends.is_empty() => assembly::Shape::Blank {
+        for pl in &g.placed {
+            let (m, p) = (pl.matrix, pl.position);
+            let bent = g.blank.as_ref().is_some_and(|b| !b.bends.is_empty());
+            let (shape, matrix, position) = match (&g.blank, pl.formed) {
+                (Some(b), _) if bent => (
+                    assembly::Shape::Blank {
                         blank: b,
                         thickness: g.thickness,
                     },
-                    Some(b) => assembly::Shape::Plate {
+                    m,
+                    p,
+                ),
+                (_, Some((fi, fm, fp))) => (
+                    assembly::Shape::Solid(baked[fi].as_ref().unwrap_or(&view.solids[fi])),
+                    fm,
+                    fp,
+                ),
+                // A plate without bends is its solid, thickness and
+                // holes included; placed by its neutral plane it needs
+                // no skin offset.
+                (Some(_), None) if pl.neutral => {
+                    (assembly::Shape::Solid(&view.solids[g.solid]), m, p)
+                }
+                (Some(b), None) => (
+                    assembly::Shape::Plate {
                         solid: &view.solids[g.solid],
                         blank: b,
                     },
-                    None => assembly::Shape::Solid(&view.solids[g.solid]),
-                },
-                matrix: *m,
-                position: *p,
-                tag: *tag,
+                    m,
+                    p,
+                ),
+                (None, None) => (
+                    assembly::Shape::Solid(
+                        baked[g.solid].as_ref().unwrap_or(&view.solids[g.solid]),
+                    ),
+                    m,
+                    p,
+                ),
+            };
+            instances.push(assembly::Instance {
+                row: k,
+                shape,
+                matrix,
+                position,
+                tag: pl.tag,
             });
         }
     }
@@ -477,14 +623,44 @@ pub fn write_drawings(view: &View, meta: &Meta) -> Result<DrawingsExport, String
     let iso = scene
         .as_ref()
         .and_then(|(sc, owner, _)| sc.render(iso::Dir::Iso).map(|iso| (iso, owner)));
-    let arrangement_plan = scene
-        .as_ref()
-        .filter(|_| iso.is_some())
-        .and_then(|(sc, owner, tags)| arrangement::plan(sc, owner, tags, &rows));
+    let arrangement_plan =
+        scene
+            .as_ref()
+            .filter(|_| iso.is_some())
+            .and_then(|(sc, owner, tags)| {
+                // One part still gets its three views on the approval drawing.
+                let min_objects = if meta.is_approval() { 1 } else { 2 };
+                arrangement::plan(sc, owner, tags, &rows, min_objects)
+            });
     let notes = arrangement_plan
         .as_ref()
         .map(|p| p.notes.clone())
         .unwrap_or_default();
+    if meta.is_approval() {
+        let exploded = iso
+            .as_ref()
+            .and_then(|_| {
+                // Each kind of part (a row of the parts list) moves as one
+                // piece: the top rail up, the base down, the balusters stay.
+                // When all kinds share a centre, each part moves alone.
+                let rows_of: Vec<usize> = instances.iter().map(|i| i.row).collect();
+                let alone: Vec<usize> = (0..instances.len()).collect();
+                exploded::spread(&instances, &rows_of)
+                    .or_else(|| exploded::spread(&instances, &alone))
+            })
+            .and_then(|moved| assembly::scene(&moved))
+            .and_then(|(sc, owner, _)| sc.render(iso::Dir::Iso).map(|iso| (iso, owner)));
+        return approval::write(approval::Input {
+            meta,
+            lang,
+            rows: &rows,
+            iso: iso.as_ref().map(|(i, o)| (i, o.as_slice())),
+            exploded: exploded.as_ref().map(|(i, o)| (i, o.as_slice())),
+            plan: arrangement_plan.as_ref(),
+            notes,
+            skipped,
+        });
+    }
 
     // Page plan: cover, assembly (+ parts list overflow), laser list,
     // bend list, then the sheets.
@@ -722,6 +898,7 @@ pub fn write_drawings(view: &View, meta: &Meta) -> Result<DrawingsExport, String
                 callouts,
                 row_group: &row_group,
                 group_key: None,
+                approval: false,
             };
             let r = assembly::sheet(
                 &mut doc,
@@ -791,6 +968,7 @@ pub fn write_drawings(view: &View, meta: &Meta) -> Result<DrawingsExport, String
                     callouts: Vec::new(),
                     row_group: &row_group,
                     group_key: Some(assemblies[*g].0.clone()),
+                    approval: false,
                 };
                 let n = table.rows.len();
                 let r = assembly::sheet(
@@ -992,6 +1170,10 @@ pub fn base64(bytes: &[u8]) -> String {
 #[cfg(test)]
 mod tests;
 #[cfg(test)]
+mod tests_approval;
+#[cfg(test)]
 mod tests_bays;
+#[cfg(test)]
+mod tests_exploded;
 #[cfg(test)]
 mod tests_revolved;

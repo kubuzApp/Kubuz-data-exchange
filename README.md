@@ -63,7 +63,7 @@ let file = kubuz_data_exchange::write_step_json(&view_json, "worktable")?;
 
 ### DXF flat patterns
 
-The flat view (`exactGeometry(json, false)`) gives each sheet as its blank,
+The flat view (`exactGeometry(json, undefined, false)`; the second argument is the kernel options) gives each sheet as its blank,
 with the kernel's bend lines. `exportDxf` writes one DXF per distinct blank:
 
 ```ts
@@ -381,6 +381,47 @@ app should show beside the dossier, each a stable `code` and an English
 | `bays-incomplete` | Parts have an `arrangement`, but fewer than two upright lines: no bays are drawn. |
 | `bays-out-of-range` | A level names a `bay` the uprights do not make: it is left off. |
 
+### The approval drawing (0.17.0)
+
+`meta.profile: "approval"` writes what a customer signs off with an offer
+instead of the workshop dossier: the general arrangement first (three
+views in first angle with the overall length, width and height and the
+pitch runs; also for a product of one part), then the assembly in
+isometric with balloons and a parts list of position, quantity, name,
+material, thickness and weight. No cover, laser list, bend list or part
+sheets, and no links to them; the notes say the drawing is for approval.
+A part that has no flat pattern (a bar, a mesh model) is drawn as its
+solid there, a mesh from its planar faces, rather than left out. `sheets`
+is empty; `lists`, `assembly` and `arrangement` report the pages as for
+the dossier, so a judge reads the same dimensions back.
+
+After the assembly comes an exploded view (0.19.0): the same isometric
+with each kind of part (a row of the parts list) moved away from the
+middle, along the line from the centre of all kinds to its own centre by
+0.7 of that distance, so a top rail goes up, a base plate down and the
+balusters stay; parts hidden inside the assembly (a cabinet's back, the
+fittings) come out and get their balloon. When every kind shares one
+centre each part moves alone. There is no exploded view for one part,
+above 80 moving units, or when it would show fewer rows than the
+assembly; `lists` names it `exploded` and `assemblies` reports its
+balloons.
+
+A flat view carries every sheet part as its blank. A bent sheet is
+folded from its bend lines, but a rolled shell (a transition) or a bent
+tube has none, and its blank alone would be drawn unrolled or straight.
+For such a part a view part may carry `formed` (0.17.1): `{ "solid",
+"position", "matrix" }`, a solid of the view as made (the kernel's folded
+solid) with its own pose. The pictures of both profiles (the general
+arrangement and the assembly) draw that one; the parts list, the weights
+and the flat patterns keep reading `solid`. A bent sheet keeps its own
+fold whatever `formed` says.
+
+The flat view also says how each part is placed. A folded pose puts the
+part's outer skin at its origin, so the drawings move a flat plate by
+half its thickness to match. An app that shows a part flat (a cabinet
+panel) places its neutral plane instead: such a part carries
+`"neutral": true` (0.17.1) and is drawn where the app shows it.
+
 From the command line:
 
 ```
@@ -391,7 +432,7 @@ In Rust: `kubuz_data_exchange::write_drawings_json(&view_json, &meta_json)`.
 
 ## Mesh files: GLB, STL, OBJ, USDZ
 
-`exportMesh(view, { format, name, lang, anchoring })` writes a 3D model to look at,
+`exportMesh(view, { format, name, lang, anchoring, share })` writes a 3D model to look at,
 render or print, from the same view the STEP writer reads, but from triangles:
 a part's solid must be `mesh` (the kernel's viewer triangles, or a bought
 part's). A B-rep solid has no triangles and is left out under `skipped`.
@@ -401,7 +442,7 @@ part's). A B-rep solid has no triangles and is left out under `skipped`.
 | `glb` (glTF 2.0 binary) | metres, Y up (one root node: scale 0.001 and Z up to Y up) | a node per part, a group node per group of two or more parts; every part its own mesh and buffers, also equal parts (to animate each one); `extras: {partId, material, thickness}` | PBR metallic-roughness per colour, metalness and roughness |
 | `stl` (binary) | millimetres, Z up | every part in one triangle soup | none |
 | `obj` + `.mtl` | millimetres, Y up | `o` per part, named as the part in `lang` | `Kd`, `Ks`, `Ns`, `Pm`, `Pr` per look |
-| `usdz` (USD text in a stored zip) | metres, Y up (one root `Xform`: scale 0.001 and Z up to Y up) | the same tree as GLB: an `Xform` per part with its own `Mesh`, an `Xform` per group of two or more parts; no instances or references, also for equal parts; `customData: {name, partId, material, thickness}` | `UsdPreviewSurface` per colour, metalness and roughness |
+| `usdz` (USD text in a stored zip) | metres, Y up (one root `Xform`: scale 0.001 and Z up to Y up) | the same tree as GLB: an `Xform` per part with its own `Mesh`, an `Xform` per group of two or more parts; no instances or references, also for equal parts; `customData: {name, partId, material, thickness}` | `UsdPreviewSurface` per colour, metalness and roughness; textures through `UsdUVTexture` |
 
 A part's `metalness` and `roughness` (0 to 1) default to brushed steel
 (1.0, 0.45), its colour to light grey. A part's `opacity` (0 to 1, default 1)
@@ -419,6 +460,41 @@ their siblings (`Kubus links` becomes `Kubus_links`); the name as written is
 in `customData`. The zip is stored, not compressed, with every file on a
 multiple of 64 bytes and a fixed date, so equal input gives equal bytes. A
 USDZ is about one and a half times the size of the GLB.
+
+Textures (GLB and USDZ, 0.16.0): the view's `textures` lists tiling sets
+`{ id, baseColor?, normal?, roughness?, repeat, rotationDeg, normalScale }`,
+each image `{ mime: "image/png" | "image/jpeg", data (base64) }`, and a part
+names one with `texture`. The writer box-projects the part's UVs in its
+solid's own frame, 1 UV unit to 1 metre along the face's strongest normal
+axis (as the CPQ viewer lays them), so `repeat` is tiles per metre. The colour
+map multiplies the part's colour, the roughness map's green channel its
+roughness (keep red and blue white: glTF reads metalness from blue), the
+normal map is OpenGL (green up) times `normalScale`. GLB embeds the images and
+tiles them with `KHR_texture_transform`; USDZ puts them under `textures/` in
+the zip and reads them through `UsdUVTexture` and one `UsdTransform2d`.
+Scene Viewer and AR Quick Look read both; keep images at most 2048 px (1024 is
+plenty on a phone). Sets no part names are left out.
+
+Cutouts (GLB and USDZ, 0.18.0): a solid may carry `cutout: { width, height,
+mask }`, a perforation the app draws by leaving pixels out rather than with
+triangles. `mask` is `width × height` bytes in base64, row 0 first, 0 is a hole
+and anything else is sheet; the solid's `mesh.uvs` gives one `[u, v]` per
+vertex, 0..1 over the mask with v = 0 at row 0 (both skins of a sheet share the
+flat blank's coordinates, so a hole goes through). GLB writes the mask as a
+white PNG with the holes clear, the material's `baseColorTexture` on those UVs,
+`alphaMode: MASK`, `alphaCutoff: 0.5` and double sided; USDZ reads its alpha into
+`opacity` with `opacityThreshold = 0.5` (st turned to USD's bottom-up). The
+part's tiling texture is left off. A mask over 8192 px a side, or a mesh without
+a uv per vertex, drops the cutout: the part is written solid and the cutout is
+listed under `skipped` as `<solid> cutout`. STL and OBJ ignore cutouts.
+
+`share: true` (GLB and USDZ, 0.20.0) keeps the file small for AR: parts of the
+same solid and look that are only turned or moved (a row of equal tubes, bolts,
+shelves) use one mesh. GLB points their nodes at one glTF mesh; USDZ writes the
+mesh once under an abstract `class Scope "Prototypes"` below the root and gives
+each part's `Geometry` a `prepend references` to it. Mirrored or scaled parts
+keep their own baked mesh. Without it (the default) every part has its own mesh,
+to animate or edit each one.
 
 `anchoring: "floor"` or `"wall"` (USDZ only, other formats ignore it) writes
 Apple's `Preliminary_AnchoringAPI` on the root: a plane anchor, `horizontal`

@@ -23,6 +23,47 @@ pub struct View {
     pub solids: Vec<Solid>,
     #[serde(default)]
     pub parts: Vec<Part>,
+    /// Tiling texture sets a part can name with `texture` (GLB and USDZ).
+    #[serde(default)]
+    pub textures: Vec<Texture>,
+}
+
+/// One tiling texture set, laid on box-projected UVs in the solid's own
+/// frame where 1 UV unit is 1 metre (as the app's viewer lays it).
+#[derive(Clone, Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Texture {
+    pub id: String,
+    /// Colour map, multiplied with the part's colour.
+    #[serde(default)]
+    pub base_color: Option<Image>,
+    /// Tangent-space normal map, OpenGL convention (green up).
+    #[serde(default)]
+    pub normal: Option<Image>,
+    /// Roughness in the green channel, multiplied with the part's roughness;
+    /// red and blue should be white (glTF reads metalness from blue).
+    #[serde(default)]
+    pub roughness: Option<Image>,
+    /// Tiles per metre.
+    #[serde(default = "one")]
+    pub repeat: f64,
+    /// Turn of the texture on the surface, degrees.
+    #[serde(default)]
+    pub rotation_deg: f64,
+    #[serde(default = "one")]
+    pub normal_scale: f64,
+}
+
+/// A PNG or JPEG image, base64.
+#[derive(Clone, Debug, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct Image {
+    pub mime: String,
+    pub data: String,
+}
+
+fn one() -> f64 {
+    1.0
 }
 
 fn mm() -> String {
@@ -49,6 +90,9 @@ pub struct Solid {
     pub faces: Vec<Face>,
     #[serde(default)]
     pub mesh: Option<Mesh>,
+    /// Holes drawn by texture rather than triangles (GLB and USDZ only).
+    #[serde(default)]
+    pub cutout: Option<Cutout>,
     /// The brake bends of a flat blank (the kernel writes them only when
     /// the view is flat). The DXF writer draws them on the BEND layer.
     #[serde(default)]
@@ -137,6 +181,23 @@ pub struct Mesh {
     /// a cylinder then shades smooth. The STEP writer ignores it.
     #[serde(default)]
     pub normals: Vec<P3>,
+    /// One texture coordinate per vertex, 0..1 over the solid's
+    /// [`Cutout`] mask (GLB and USDZ only; ignored without a cutout).
+    #[serde(default)]
+    pub uvs: Vec<[f64; 2]>,
+}
+
+/// A see-through pattern punched out of a solid's surface (a perforated
+/// sheet the app draws solid): one byte per pixel, rows from v = 0, 0 is a
+/// hole and anything else is sheet. Laid on the mesh's `uvs`; GLB writes it
+/// as `alphaMode: MASK`, USDZ as an opacity threshold.
+#[derive(Clone, Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Cutout {
+    pub width: u32,
+    pub height: u32,
+    /// `width × height` bytes, base64.
+    pub mask: String,
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -286,6 +347,32 @@ pub struct Part {
     /// and the export says so ([`crate::drawing::Note`]).
     #[serde(default)]
     pub arrangement: Option<Arrangement>,
+    /// The id of a texture set in the view's `textures` (GLB and USDZ only).
+    #[serde(default)]
+    pub texture: Option<String>,
+    /// The part as made, for a part whose `solid` is a flat blank the
+    /// drawings cannot form themselves: a rolled shell, a bent tube. Only
+    /// the pictures of the drawings read it; the parts list, the weights
+    /// and the flat patterns keep reading `solid` (0.17.1).
+    #[serde(default)]
+    pub formed: Option<Formed>,
+    /// The pose places the flat solid's neutral plane, not its outer
+    /// skin: a flat part the app shows flat, as its own viewer draws it.
+    /// The drawings then place a flat plate as it is, without the skin
+    /// offset a folded pose needs (0.17.1).
+    #[serde(default)]
+    pub neutral: bool,
+}
+
+/// A part as made: a solid of the view and its own pose, as [`Part`]
+/// places its solid (`matrix` row by row, then `position`).
+#[derive(Clone, Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Formed {
+    pub solid: String,
+    #[serde(default)]
+    pub position: P3,
+    pub matrix: [P3; 3],
 }
 
 /// A part's place in a cabinet's layout:

@@ -446,6 +446,33 @@ pub fn bom_table(rows: &[Row], lang: Lang) -> Table {
     Table { cols, rows: trows }
 }
 
+/// The parts list a customer reads on the approval drawing (0.16.0):
+/// position, quantity, name, material, thickness and weight, no blank
+/// sizes and no links to part sheets.
+pub fn bom_table_customer(rows: &[Row], lang: Lang) -> Table {
+    let full = bom_table(rows, lang);
+    let keep = [0usize, 1, 2, 3, 4, 7];
+    Table {
+        cols: keep
+            .iter()
+            .map(|&i| col(&full.cols[i].title, full.cols[i].w, full.cols[i].right))
+            .collect(),
+        rows: full
+            .rows
+            .into_iter()
+            .map(|r| TRow {
+                kind: r.kind,
+                cells: if r.cells.len() > 7 {
+                    keep.iter().map(|&i| r.cells[i].clone()).collect()
+                } else {
+                    r.cells
+                },
+                link: None,
+            })
+            .collect(),
+    }
+}
+
 /// The laser list: per material and thickness, every blank with its cut
 /// length, holes, net area and weight.
 pub fn laser_table(rows: &[Row], lang: Lang) -> Table {

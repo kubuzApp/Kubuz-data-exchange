@@ -6,18 +6,28 @@
 //!   and under that a node per part with its name and `extras { partId,
 //!   material?, thickness? }`.
 //! - Every part has its own glTF mesh and its own buffers, also parts that
-//!   are equal, so each one can be animated or edited on its own. A part
+//!   are equal, so each one can be animated or edited on its own; with
+//!   `share`, parts of the same solid and look that are only turned or moved
+//!   point at one mesh (for AR, where the file has to be small). A part
 //!   that is a mirror image or a scale gets its mesh baked, because not every
 //!   viewer turns the faces of a negative-determinant node round.
 //! - One `pbrMetallicRoughness` material per colour, metalness, roughness
 //!   and opacity; a part seen through (glass) is `alphaMode: BLEND`. No
-//!   textures, no compression.
+//!   compression.
+//! - A part whose solid has a cutout (perforation drawn by texture) gets
+//!   `TEXCOORD_0` from the solid's own UVs and its material the mask as
+//!   base colour texture with `alphaMode: MASK`, double sided so the
+//!   sheet's back shows through the holes; its tiling texture is left off.
+//! - A part with a texture set gets `TEXCOORD_0` (box-projected metres, see
+//!   [`super::box_uvs`]) and its material the colour, normal and roughness
+//!   images (PNG or JPEG, embedded), tiled with `KHR_texture_transform`:
+//!   the two things Scene Viewer reads besides the core.
 
 use std::collections::HashMap;
 
 use serde_json::{json, Value};
 
-use super::{unit, Scene, SceneMesh, ScenePart};
+use super::{box_uvs, unit, Scene, SceneImage, SceneMesh, ScenePart};
 use crate::view::P3;
 
 const ARRAY_BUFFER: u32 = 34962;
@@ -46,6 +56,7 @@ struct Builder {
 struct Geometry {
     position: usize,
     normal: Option<usize>,
+    uv: Option<usize>,
     indices: usize,
 }
 
@@ -92,9 +103,46 @@ impl Builder {
         self.accessors.len() - 1
     }
 
-    fn geometry(&mut self, positions: &[P3], normals: &[P3], triangles: &[[u32; 3]]) -> Geometry {
+    fn vec2(&mut self, values: &[[f64; 2]]) -> usize {
+        let mut bytes = Vec::with_capacity(values.len() * 8);
+        for v in values {
+            bytes.extend_from_slice(&(v[0] as f32).to_le_bytes());
+            bytes.extend_from_slice(&(-v[1] as f32).to_le_bytes());
+        }
+        let view = self.view(&bytes, ARRAY_BUFFER);
+        self.accessors.push(json!({
+            "bufferView": view,
+            "componentType": FLOAT,
+            "count": values.len(),
+            "type": "VEC2",
+        }));
+        self.accessors.len() - 1
+    }
+
+    fn image(&mut self, image: &SceneImage) -> Value {
+        while !self.bin.len().is_multiple_of(4) {
+            self.bin.push(0);
+        }
+        let offset = self.bin.len();
+        self.bin.extend_from_slice(&image.data);
+        self.views.push(json!({
+            "buffer": 0,
+            "byteOffset": offset,
+            "byteLength": image.data.len(),
+        }));
+        json!({ "bufferView": self.views.len() - 1, "mimeType": image.mime })
+    }
+
+    fn geometry(
+        &mut self,
+        positions: &[P3],
+        normals: &[P3],
+        uvs: Option<&[[f64; 2]]>,
+        triangles: &[[u32; 3]],
+    ) -> Geometry {
         let position = self.vec3(positions, true);
         let normal = (!normals.is_empty()).then(|| self.vec3(normals, false));
+        let uv = uvs.map(|uvs| self.vec2(uvs));
         let mut bytes = Vec::with_capacity(triangles.len() * 12);
         for t in triangles {
             for i in t {
@@ -111,6 +159,7 @@ impl Builder {
         Geometry {
             position,
             normal,
+            uv,
             indices: self.accessors.len() - 1,
         }
     }
@@ -119,6 +168,9 @@ impl Builder {
         let mut attributes = json!({ "POSITION": g.position });
         if let Some(n) = g.normal {
             attributes["NORMAL"] = json!(n);
+        }
+        if let Some(uv) = g.uv {
+            attributes["TEXCOORD_0"] = json!(uv);
         }
         self.meshes.push(json!({
             "name": name,
@@ -165,8 +217,40 @@ fn is_identity(m: [P3; 3], t: P3) -> bool {
         && (0..3).all(|i| (0..3).all(|j| (m[i][j] - IDENTITY[i][j]).abs() < 1e-12))
 }
 
-pub fn write_glb(scene: &Scene, name: &str) -> Result<Vec<u8>, String> {
+pub fn write_glb(scene: &Scene, name: &str, share: bool) -> Result<Vec<u8>, String> {
     let mut b = Builder::default();
+    let mut images: Vec<Value> = Vec::new();
+    let mut textures: Vec<Value> = Vec::new();
+    let mut texture_of = |b: &mut Builder, image: &SceneImage, sampler: usize| -> usize {
+        images.push(b.image(image));
+        textures.push(json!({ "sampler": sampler, "source": images.len() - 1 }));
+        textures.len() - 1
+    };
+    let mut set_textures: Vec<[Option<usize>; 3]> = Vec::new();
+    for (i, t) in scene.textures.iter().enumerate() {
+        if !scene.materials.iter().any(|m| m.texture == Some(i)) {
+            set_textures.push([None; 3]);
+            continue;
+        }
+        set_textures.push([
+            t.base_color.as_ref().map(|i| texture_of(&mut b, i, 0)),
+            t.normal.as_ref().map(|i| texture_of(&mut b, i, 0)),
+            t.roughness.as_ref().map(|i| texture_of(&mut b, i, 0)),
+        ]);
+    }
+
+    let cutout_textures: Vec<Option<usize>> = scene
+        .cutouts
+        .iter()
+        .enumerate()
+        .map(|(c, image)| {
+            scene
+                .materials
+                .iter()
+                .any(|m| m.cutout == Some(c))
+                .then(|| texture_of(&mut b, image, 1))
+        })
+        .collect();
 
     let materials: Vec<Value> = scene
         .materials
@@ -181,13 +265,42 @@ pub fn write_glb(scene: &Scene, name: &str) -> Result<Vec<u8>, String> {
             let mut material = json!({
                 "name": label,
                 "pbrMetallicRoughness": {
-                    "baseColorFactor": [m.rgb[0], m.rgb[1], m.rgb[2], m.opacity],
+                    "baseColorFactor": [m.rgb[0], m.rgb[1], m.rgb[2], if m.cutout.is_some() { 1.0 } else { m.opacity }],
                     "metallicFactor": m.metalness,
                     "roughnessFactor": m.roughness,
                 },
             });
-            if m.opacity < 1.0 {
+            if let Some(index) = m.cutout.and_then(|c| cutout_textures[c]) {
+                material["pbrMetallicRoughness"]["baseColorTexture"] = json!({ "index": index });
+                material["alphaMode"] = json!("MASK");
+                material["alphaCutoff"] = json!(0.5);
+                material["doubleSided"] = json!(true);
+            } else if m.opacity < 1.0 {
                 material["alphaMode"] = json!("BLEND");
+            }
+            if let Some(t) = m.texture {
+                let set = &scene.textures[t];
+                let info = |index: usize| {
+                    json!({
+                        "index": index,
+                        "extensions": { "KHR_texture_transform": {
+                            "scale": [set.repeat, set.repeat],
+                            "rotation": -set.rotation_deg.to_radians(),
+                        } },
+                    })
+                };
+                let [color, normal, rough] = set_textures[t];
+                if let Some(i) = color {
+                    material["pbrMetallicRoughness"]["baseColorTexture"] = info(i);
+                }
+                if let Some(i) = rough {
+                    material["pbrMetallicRoughness"]["metallicRoughnessTexture"] = info(i);
+                }
+                if let Some(i) = normal {
+                    let mut n = info(i);
+                    n["scale"] = json!(set.normal_scale);
+                    material["normalTexture"] = n;
+                }
             }
             material
         })
@@ -201,18 +314,45 @@ pub fn write_glb(scene: &Scene, name: &str) -> Result<Vec<u8>, String> {
             *group_size.entry(id.as_str()).or_default() += 1;
         }
     }
+    let mut uvs_of: HashMap<usize, Vec<[f64; 2]>> = HashMap::new();
+    // The mesh of a solid and look: its uvs follow from the two.
+    let mut shared: HashMap<(usize, usize), usize> = HashMap::new();
     for part in &scene.parts {
-        let (mesh, matrix, position) = if part.is_rotation() {
-            let m = &scene.meshes[part.mesh];
-            let geometry = b.geometry(&m.positions, &m.normals, &m.triangles);
-            (
-                b.mesh(&part.name, geometry, part.material),
-                part.matrix,
-                part.position,
+        let look = &scene.materials[part.material];
+        let uvs = if look.cutout.is_some() {
+            // `vec2` turns v over for the tiling textures; a mask's v already counts rows down.
+            Some(
+                scene.meshes[part.mesh]
+                    .uvs
+                    .iter()
+                    .map(|uv| [uv[0], -uv[1]])
+                    .collect(),
             )
         } else {
+            look.texture.map(|_| {
+                uvs_of
+                    .entry(part.mesh)
+                    .or_insert_with(|| box_uvs(&scene.meshes[part.mesh]))
+                    .clone()
+            })
+        };
+        let uvs = uvs.as_deref();
+        let (mesh, matrix, position) = if part.keeps_mesh(share) {
+            let key = (part.mesh, part.material);
+            let mesh = match shared.get(&key) {
+                Some(&mesh) if share => mesh,
+                _ => {
+                    let m = &scene.meshes[part.mesh];
+                    let geometry = b.geometry(&m.positions, &m.normals, uvs, &m.triangles);
+                    let mesh = b.mesh(&part.name, geometry, part.material);
+                    shared.insert(key, mesh);
+                    mesh
+                }
+            };
+            (mesh, part.matrix, part.position)
+        } else {
             let (p, n, t) = baked(&scene.meshes[part.mesh], part);
-            let geometry = b.geometry(&p, &n, &t);
+            let geometry = b.geometry(&p, &n, uvs, &t);
             (
                 b.mesh(&part.name, geometry, part.material),
                 IDENTITY,
@@ -254,7 +394,7 @@ pub fn write_glb(scene: &Scene, name: &str) -> Result<Vec<u8>, String> {
     while !b.bin.len().is_multiple_of(4) {
         b.bin.push(0);
     }
-    let doc = json!({
+    let mut doc = json!({
         "asset": {
             "version": "2.0",
             "generator": concat!("Kubuz data exchange ", env!("CARGO_PKG_VERSION")),
@@ -268,6 +408,18 @@ pub fn write_glb(scene: &Scene, name: &str) -> Result<Vec<u8>, String> {
         "bufferViews": b.views,
         "buffers": [{ "byteLength": b.bin.len() }],
     });
+    if !textures.is_empty() {
+        doc["images"] = json!(images);
+        doc["textures"] = json!(textures);
+        // A cutout mask has no mipmaps: a mip level averages holes and web above the cutoff.
+        doc["samplers"] = json!([
+            { "magFilter": 9729, "minFilter": 9987, "wrapS": 10497, "wrapT": 10497 },
+            { "magFilter": 9729, "minFilter": 9729, "wrapS": 33071, "wrapT": 33071 },
+        ]);
+        if scene.materials.iter().any(|m| m.texture.is_some()) {
+            doc["extensionsUsed"] = json!(["KHR_texture_transform"]);
+        }
+    }
     let mut text = serde_json::to_vec(&doc).map_err(|e| e.to_string())?;
     while !text.len().is_multiple_of(4) {
         text.push(b' ');
