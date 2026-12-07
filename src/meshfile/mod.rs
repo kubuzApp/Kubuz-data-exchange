@@ -27,6 +27,8 @@ mod tests;
 mod tests_cutout;
 #[cfg(test)]
 mod tests_textures;
+#[cfg(test)]
+mod tests_uv_textures;
 pub mod usdz;
 
 use std::collections::HashMap;
@@ -179,6 +181,10 @@ pub struct SceneTexture {
     pub repeat: f64,
     pub rotation_deg: f64,
     pub normal_scale: f64,
+    /// Laid on the mesh's own `uvs` (glTF `v` down), not box-projected.
+    pub uv_mapped: bool,
+    /// Alpha below this is cut away; only with a colour map.
+    pub alpha_cutoff: Option<f64>,
 }
 
 /// A part ready to write: which mesh, which look, where.
@@ -317,9 +323,14 @@ impl Scene {
                 } else {
                     1.0
                 },
+                uv_mapped: t.mapping == view::TextureMapping::Uv,
+                alpha_cutoff: t
+                    .alpha_cutoff
+                    .filter(|a| a.is_finite() && (0.0..=1.0).contains(a) && t.base_color.is_some()),
             });
             texture_at.insert(t.id.as_str(), scene.textures.len() - 1);
         }
+        let uv_textures = scene.textures.iter().any(|t| t.uv_mapped);
         let mut by_solid: HashMap<&str, Option<usize>> = HashMap::new();
         for solid in &view.solids {
             let slot = match solid_mesh(solid) {
@@ -337,7 +348,7 @@ impl Scene {
                             None
                         }
                     };
-                    if mesh.cutout.is_none() {
+                    if mesh.cutout.is_none() && !uv_textures {
                         mesh.uvs.clear();
                     }
                     scene.meshes.push(mesh);
@@ -412,7 +423,8 @@ impl Scene {
             // A set without images (an app that could not read them) is a plain look.
             let texture = texture.filter(|&t| {
                 let set = &scene.textures[t];
-                set.base_color.is_some() || set.normal.is_some() || set.roughness.is_some()
+                (set.base_color.is_some() || set.normal.is_some() || set.roughness.is_some())
+                    && (!set.uv_mapped || !scene.meshes[mesh].uvs.is_empty())
             });
             let cutout = scene.meshes[mesh].cutout;
             let material =

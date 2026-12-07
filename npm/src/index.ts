@@ -522,7 +522,10 @@ function base64ToBytes(b64: string): Uint8Array {
  * USDZ then carry box-projected UVs (metres) and the images. A solid may carry
  * `cutout: { width, height, mask }` (0.18.0: one byte per pixel in base64, 0 a
  * hole) on `mesh.uvs` (0..1, one per vertex): GLB and USDZ punch those holes
- * by texture (`alphaMode: MASK`, `opacityThreshold`). An exact solid has
+ * by texture (`alphaMode: MASK`, `opacityThreshold`). A set with
+ * `mapping: "uv"` (0.22.0) is laid once on each solid's own `mesh.uvs`
+ * (`v` down, as glTF), a prop's photo or decal, and `alphaCutoff` cuts away
+ * where its colour map's alpha is under the value (leaves). An exact solid has
  * no triangles and is listed under `skipped`, with the parts that use it.
  */
 export async function exportMesh(
