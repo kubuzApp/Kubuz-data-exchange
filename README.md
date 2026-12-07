@@ -500,7 +500,15 @@ centre lines over a view. A round blind bore (a hinge cup) is located
 like a hole and called out with its depth (`2 × ⌀35 diep 13`). Of two
 runs at one pitch along one axis on the general arrangement (a door's
 rails and the glazing beads between them), only the one whose extension
-lines end on drawn lines stays.
+lines end on drawn lines stays. Four holes on the corners of a rectangle
+in a square-edged plate (a base plate) are set out x and y from its edges,
+not by pitch circle; a round plate keeps its pitch circle. A pictorial's
+scale stands at the picture itself, not over an empty corner of its box. A
+group sheet that closes in on its group draws a narrow zigzag line along
+each edge where it cuts the rest; a group the rest hides wholly (spots
+under a roof) is drawn seen through the other groups. A chain value too
+long for a middle piece takes the room of an end piece beside it, whose own
+value then goes beyond its outer end.
 
 Besides the file the export describes every sheet (`sheets`): its kind
 (`flat` or `folded`), paper, scale, where the blank sits, material, every

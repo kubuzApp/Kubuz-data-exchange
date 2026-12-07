@@ -447,6 +447,7 @@ pub(super) fn chain(c: &mut Content, pieces: &[(P2, P2, String)], v: P2, level: 
     // with its total under the line.
     let mut beside: Vec<Option<(P2, P2, bool)>> = vec![None; n];
     let mut shifted: Vec<Option<P2>> = vec![None; n];
+    let mut outside = vec![false; n];
     for i in 1..n.saturating_sub(1) {
         let (a, b) = (on_line(pieces[i].0), on_line(pieces[i].1));
         let tw = font::width(&pieces[i].2, dims::H);
@@ -484,6 +485,24 @@ pub(super) fn chain(c: &mut Content, pieces: &[(P2, P2, String)], v: P2, level: 
                 let k = w + clear + (len - w - clear) / 2.0;
                 shifted[j] = Some(at(from, out, k));
                 break;
+            }
+            // An end piece gives its whole length: its own value goes
+            // beyond its outer end, as a value too long for it would.
+            if j == 0 || j + 1 == n {
+                let room = len - 2.0;
+                let need = if room >= tw + clear {
+                    Some(false)
+                } else {
+                    stack_w.filter(|w| room >= w + clear).map(|_| true)
+                };
+                if let Some(stacked) = need {
+                    beside[i] = Some((from, out, stacked));
+                    outside[j] = true;
+                    if j + 1 == n && fits(j) {
+                        beyond += nw + 3.0;
+                    }
+                    break;
+                }
             }
         }
     }
@@ -540,7 +559,7 @@ pub(super) fn chain(c: &mut Content, pieces: &[(P2, P2, String)], v: P2, level: 
             continue;
         }
         let mid = shifted[i].unwrap_or(mid);
-        let start = if tw + 2.0 <= span {
+        let start = if tw + 2.0 <= span && !outside[i] {
             at(at(mid, ur, -tw / 2.0), up, TEXT_UP)
         } else {
             // Beyond the outer end, clear of the arrowhead.
