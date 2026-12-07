@@ -111,6 +111,11 @@ pub struct Solid {
     /// Holes drawn by texture rather than triangles (GLB and USDZ only).
     #[serde(default)]
     pub cutout: Option<Cutout>,
+    /// Ambient occlusion baked for this solid where it stands (GLB and USDZ
+    /// only): a grey PNG or JPEG, white where the surface is open, laid on
+    /// the mesh's `uvs1`. Multiplies the light the surface gets.
+    #[serde(default)]
+    pub occlusion: Option<Image>,
     /// The brake bends of a flat blank (the kernel writes them only when
     /// the view is flat). The DXF writer draws them on the BEND layer.
     #[serde(default)]
@@ -203,6 +208,10 @@ pub struct Mesh {
     /// [`Cutout`] mask (GLB and USDZ only; ignored without a cutout).
     #[serde(default)]
     pub uvs: Vec<[f64; 2]>,
+    /// A second coordinate per vertex, 0..1 over the solid's occlusion map,
+    /// v down from the top like `uvs` (GLB and USDZ only; ignored without one).
+    #[serde(default)]
+    pub uvs1: Vec<[f64; 2]>,
 }
 
 /// A see-through pattern punched out of a solid's surface (a perforated

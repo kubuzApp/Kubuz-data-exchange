@@ -525,7 +525,9 @@ function base64ToBytes(b64: string): Uint8Array {
  * by texture (`alphaMode: MASK`, `opacityThreshold`). A set with
  * `mapping: "uv"` (0.22.0) is laid once on each solid's own `mesh.uvs`
  * (`v` down, as glTF), a prop's photo or decal, and `alphaCutoff` cuts away
- * where its colour map's alpha is under the value (leaves). An exact solid has
+ * where its colour map's alpha is under the value (leaves). A solid may carry
+ * `occlusion` (0.24.0, a grey PNG or JPEG image) on `mesh.uvs1`: GLB writes it
+ * as `occlusionTexture` on `TEXCOORD_1`, USDZ as `occlusion` read on `st1`. An exact solid has
  * no triangles and is listed under `skipped`, with the parts that use it.
  */
 export async function exportMesh(

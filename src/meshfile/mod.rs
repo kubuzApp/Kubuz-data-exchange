@@ -26,6 +26,8 @@ mod tests;
 #[cfg(test)]
 mod tests_cutout;
 #[cfg(test)]
+mod tests_occlusion;
+#[cfg(test)]
 mod tests_textures;
 #[cfg(test)]
 mod tests_uv_textures;
@@ -134,6 +136,10 @@ pub struct SceneMesh {
     pub uvs: Vec<[f64; 2]>,
     /// Index in [`Scene::cutouts`]: the holes drawn by texture.
     pub cutout: Option<usize>,
+    /// One coordinate per vertex on the solid's occlusion map, or empty.
+    pub uvs1: Vec<[f64; 2]>,
+    /// Index in [`Scene::occlusions`]: the baked ambient occlusion.
+    pub occlusion: Option<usize>,
 }
 
 /// A look: colour, metalness and roughness.
@@ -151,6 +157,8 @@ pub struct SceneMaterial {
     /// Index in [`Scene::cutouts`]: a mask that punches holes, laid on the
     /// mesh's own `uvs` (the tiling texture is then left off).
     pub cutout: Option<usize>,
+    /// Index in [`Scene::occlusions`]: baked ambient occlusion on the mesh's `uvs1`.
+    pub occlusion: Option<usize>,
 }
 
 /// An image ready to embed.
@@ -277,6 +285,8 @@ pub struct Scene {
     pub textures: Vec<SceneTexture>,
     /// Cutout masks as PNG, white with the holes clear.
     pub cutouts: Vec<SceneImage>,
+    /// Occlusion maps, one per solid that has one.
+    pub occlusions: Vec<SceneImage>,
     pub parts: Vec<ScenePart>,
     pub skipped: Vec<(String, String)>,
 }
@@ -350,6 +360,31 @@ impl Scene {
                     };
                     if mesh.cutout.is_none() && !uv_textures {
                         mesh.uvs.clear();
+                    }
+                    mesh.occlusion = match (&solid.occlusion, mesh.uvs1.is_empty()) {
+                        (None, _) => None,
+                        (Some(_), true) => {
+                            scene.skipped.push((
+                                format!("{} occlusion", solid.id),
+                                "no uvs1 for every vertex".into(),
+                            ));
+                            None
+                        }
+                        (Some(image), false) => match scene_image(image) {
+                            Ok(image) => {
+                                scene.occlusions.push(image);
+                                Some(scene.occlusions.len() - 1)
+                            }
+                            Err(message) => {
+                                scene
+                                    .skipped
+                                    .push((format!("{} occlusion", solid.id), message));
+                                None
+                            }
+                        },
+                    };
+                    if mesh.occlusion.is_none() {
+                        mesh.uvs1.clear();
                     }
                     scene.meshes.push(mesh);
                     Some(scene.meshes.len() - 1)
@@ -427,8 +462,13 @@ impl Scene {
                     && (!set.uv_mapped || !scene.meshes[mesh].uvs.is_empty())
             });
             let cutout = scene.meshes[mesh].cutout;
-            let material =
-                scene.material_for(part, if cutout.is_some() { None } else { texture }, cutout)?;
+            let occlusion = scene.meshes[mesh].occlusion;
+            let material = scene.material_for(
+                part,
+                if cutout.is_some() { None } else { texture },
+                cutout,
+                occlusion,
+            )?;
             let group = part.group.as_ref().map(|g| {
                 let label = name_in(&part.group_name, lang).unwrap_or_else(|| g.clone());
                 (g.clone(), label)
@@ -461,6 +501,7 @@ impl Scene {
         part: &Part,
         texture: Option<usize>,
         cutout: Option<usize>,
+        occlusion: Option<usize>,
     ) -> Result<usize, String> {
         let unit_range = |v: Option<f64>, default: f64, what: &str| -> Result<f64, String> {
             match v {
@@ -477,6 +518,7 @@ impl Scene {
             opacity: unit_range(part.opacity, 1.0, "opacity")?,
             texture,
             cutout,
+            occlusion,
         };
         if let Some(i) = self.materials.iter().position(|m| *m == look) {
             return Ok(i);
@@ -545,12 +587,19 @@ fn solid_mesh(solid: &view::Solid) -> Result<SceneMesh, String> {
     } else {
         Vec::new()
     };
+    let uvs1 = if mesh.uvs1.len() == n && mesh.uvs1.iter().flatten().all(|x| x.is_finite()) {
+        mesh.uvs1.clone()
+    } else {
+        Vec::new()
+    };
     Ok(SceneMesh {
         positions: mesh.vertices.clone(),
         normals,
         triangles,
         uvs,
         cutout: None,
+        uvs1,
+        occlusion: None,
     })
 }
 

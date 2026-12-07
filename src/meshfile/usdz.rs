@@ -38,7 +38,7 @@
 use std::collections::{HashMap, HashSet};
 use std::fmt::Write;
 
-use super::{box_uvs, unit, Anchoring, Scene, SceneMesh, ScenePart, SceneTexture};
+use super::{box_uvs, unit, Anchoring, Scene, SceneImage, SceneMesh, ScenePart, SceneTexture};
 use crate::view::P3;
 
 /// The scene's name inside the zip.
@@ -186,6 +186,8 @@ fn baked(mesh: &SceneMesh, part: &ScenePart) -> SceneMesh {
         },
         uvs: mesh.uvs.clone(),
         cutout: mesh.cutout,
+        uvs1: mesh.uvs1.clone(),
+        occlusion: mesh.occlusion,
     }
 }
 
@@ -259,6 +261,18 @@ fn write_mesh(
             let _ = write!(st, "({}, {})", number(uv[0], 5), number(uv[1], 5));
         }
         let _ = writeln!(out, "{pad}    texCoord2f[] primvars:st = [{st}] (");
+        let _ = writeln!(out, "{pad}        interpolation = \"vertex\"");
+        let _ = writeln!(out, "{pad}    )");
+    }
+    if !mesh.uvs1.is_empty() {
+        let mut st = String::with_capacity(mesh.uvs1.len() * 20);
+        for (i, uv) in mesh.uvs1.iter().enumerate() {
+            if i > 0 {
+                st.push_str(", ");
+            }
+            let _ = write!(st, "({}, {})", number(uv[0], 5), number(1.0 - uv[1], 5));
+        }
+        let _ = writeln!(out, "{pad}    texCoord2f[] primvars:st1 = [{st}] (");
         let _ = writeln!(out, "{pad}        interpolation = \"vertex\"");
         let _ = writeln!(out, "{pad}    )");
     }
@@ -498,6 +512,12 @@ pub fn write_usda(scene: &Scene, name: &str, anchoring: Option<Anchoring>, share
                 "                normal3f inputs:normal.connect = <{path}/Normal.outputs:rgb>"
             );
         }
+        if m.occlusion.is_some() {
+            let _ = writeln!(
+                out,
+                "                float inputs:occlusion.connect = <{path}/Occlusion.outputs:r>"
+            );
+        }
         if let Some(c) = m.cutout {
             let _ = writeln!(
                 out,
@@ -532,6 +552,9 @@ pub fn write_usda(scene: &Scene, name: &str, anchoring: Option<Anchoring>, share
         }
         if let Some((t, set)) = set {
             write_texture_shaders(&mut out, path, t, set, m);
+        }
+        if let Some(o) = m.occlusion {
+            write_occlusion_shaders(&mut out, path, &occlusion_file(o, &scene.occlusions[o]));
         }
         let _ = writeln!(out, "        }}");
     }
@@ -693,6 +716,46 @@ fn write_cutout_shaders(out: &mut String, path: &str, c: usize) {
     let _ = writeln!(out, "{pad}    token inputs:wrapT = \"clamp\"");
     let _ = writeln!(out, "{pad}    token inputs:sourceColorSpace = \"raw\"");
     let _ = writeln!(out, "{pad}    float outputs:a");
+    let _ = writeln!(out, "{pad}}}");
+}
+
+/// The zip path of occlusion map `o`.
+pub fn occlusion_file(o: usize, image: &SceneImage) -> String {
+    let ext = if image.mime == "image/png" {
+        "png"
+    } else {
+        "jpg"
+    };
+    format!("textures/o{}.{ext}", o + 1)
+}
+
+/// The occlusion map read on `st1`; the varname is written out, not
+/// connected, which older Quick Look versions need for a second uv set.
+fn write_occlusion_shaders(out: &mut String, path: &str, file: &str) {
+    let pad = "            ";
+    let _ = writeln!(out);
+    let _ = writeln!(out, "{pad}def Shader \"OcclusionSt\"");
+    let _ = writeln!(out, "{pad}{{");
+    let _ = writeln!(
+        out,
+        "{pad}    uniform token info:id = \"UsdPrimvarReader_float2\""
+    );
+    let _ = writeln!(out, "{pad}    string inputs:varname = \"st1\"");
+    let _ = writeln!(out, "{pad}    float2 outputs:result");
+    let _ = writeln!(out, "{pad}}}");
+    let _ = writeln!(out);
+    let _ = writeln!(out, "{pad}def Shader \"Occlusion\"");
+    let _ = writeln!(out, "{pad}{{");
+    let _ = writeln!(out, "{pad}    uniform token info:id = \"UsdUVTexture\"");
+    let _ = writeln!(out, "{pad}    asset inputs:file = @{file}@");
+    let _ = writeln!(
+        out,
+        "{pad}    float2 inputs:st.connect = <{path}/OcclusionSt.outputs:result>"
+    );
+    let _ = writeln!(out, "{pad}    token inputs:wrapS = \"clamp\"");
+    let _ = writeln!(out, "{pad}    token inputs:wrapT = \"clamp\"");
+    let _ = writeln!(out, "{pad}    token inputs:sourceColorSpace = \"raw\"");
+    let _ = writeln!(out, "{pad}    float outputs:r");
     let _ = writeln!(out, "{pad}}}");
 }
 
@@ -926,6 +989,12 @@ pub fn write_usdz(
     for (c, image) in scene.cutouts.iter().enumerate() {
         if scene.materials.iter().any(|m| m.cutout == Some(c)) {
             names.push(cutout_file(c));
+            datas.push(&image.data);
+        }
+    }
+    for (o, image) in scene.occlusions.iter().enumerate() {
+        if scene.materials.iter().any(|m| m.occlusion == Some(o)) {
+            names.push(occlusion_file(o, image));
             datas.push(&image.data);
         }
     }

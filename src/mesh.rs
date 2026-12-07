@@ -341,6 +341,7 @@ mod tests {
         Mesh {
             normals: Vec::new(),
             uvs: Vec::new(),
+            uvs1: Vec::new(),
             vertices,
             triangles,
         }
@@ -402,6 +403,7 @@ mod tests {
             &Mesh {
                 normals: Vec::new(),
                 uvs: Vec::new(),
+                uvs1: Vec::new(),
                 vertices,
                 triangles,
             },
