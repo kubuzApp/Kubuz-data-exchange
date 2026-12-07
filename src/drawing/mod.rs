@@ -803,7 +803,9 @@ pub fn write_drawings(view: &View, meta: &Meta) -> Result<DrawingsExport, String
                 // A plate without bends is its solid, thickness and
                 // holes included; placed by its neutral plane it needs
                 // no skin offset.
-                (Some(_), None) if pl.neutral => {
+                // A plate cut from a body (a cap, a disc) has no flat
+                // outer skin to be placed by: the kernel gives it in place.
+                (Some(_), None) if pl.neutral || !sheet_skin(&view.solids[g.solid]) => {
                     (assembly::Shape::Solid(&view.solids[g.solid]), m, p)
                 }
                 (Some(b), None) => (
@@ -1531,6 +1533,25 @@ mod tests_exploded;
 mod tests_revolved;
 #[cfg(test)]
 mod tests_stair;
+
+/// Whether the solid's outer skin is one plane, as a sheet's is.
+fn sheet_skin(solid: &crate::view::Solid) -> bool {
+    let mut normal: Option<[f64; 3]> = None;
+    for f in solid.faces.iter().filter(|f| f.role == "outerSkin") {
+        let Some(crate::view::Surface::Plane { normal: n, .. }) = solid.surfaces.get(f.surface)
+        else {
+            return false;
+        };
+        let l = (n[0] * n[0] + n[1] * n[1] + n[2] * n[2]).sqrt();
+        let n = [n[0] / l, n[1] / l, n[2] / l];
+        match normal {
+            None => normal = Some(n),
+            Some(m) if m[0] * n[0] + m[1] * n[1] + m[2] * n[2] < 0.9999 => return false,
+            _ => {}
+        }
+    }
+    normal.is_some()
+}
 
 /// A bought part's size as it is ordered: its box in its own frame,
 /// longest side first.

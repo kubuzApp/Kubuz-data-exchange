@@ -1642,11 +1642,12 @@ fn plan_views(
         let edges_of = |f: &crate::view::Face| -> Vec<usize> {
             f.loops.iter().flatten().map(|le| le.edge).collect()
         };
+        // The edges of the zone's holes: its faces' inner loops.
         let zone_edges: std::collections::HashSet<usize> = solid
             .faces
             .iter()
             .filter(|f| f.zone_id == fl.zone)
-            .flat_map(edges_of)
+            .flat_map(|f| f.loops.iter().skip(1).flatten().map(|le| le.edge))
             .collect();
         let part = Solid {
             faces: solid

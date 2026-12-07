@@ -81,6 +81,7 @@ import argparse
 import json
 import math
 import os
+import re
 import subprocess
 import sys
 
@@ -177,9 +178,16 @@ def read_dxf(path):
             i = j
             continue
         i += 1
-    out = {"lines": [], "arcs": [], "circles": [], "bends": []}
+    out = {"lines": [], "arcs": [], "circles": [], "bends": [], "mills": []}
     for e in ents:
         layer = e.get(8, "")
+        # A blind bore or pocket (MILL, MILL_BACK): its centre may be
+        # located like a hole's.
+        if layer.startswith("MILL") and e["type"] in ("ARC", "CIRCLE"):
+            c = (round(float(e[10]), 3), round(float(e[20]), 3))
+            if c not in out["mills"]:
+                out["mills"].append(c)
+            continue
         if e["type"] == "LINE":
             seg = ((float(e[10]), float(e[20])), (float(e[11]), float(e[21])))
             if layer == "CUT":
@@ -704,6 +712,8 @@ def projections(d, direction, bound):
     for a, b in d["bends"]:
         take(a)
         take(b)
+    for c in d.get("mills", []):
+        take(c, False)
     for q in virtual_corners(d, bound):
         pool.add(round(proj(q), 3))
     # A cut-out's middle: a field of cut-outs is located by the centres
@@ -847,9 +857,14 @@ def flat_problems(sheet, d, words, folded_solid, scale=1.0):
         key = (round(u[0], 6), round(u[1], 6))
         return any(abs(v - q) <= SAME for q in stations.get(key, []))
 
-    if (1.0, 0.0) not in stations:
+    # A round disc (one circle for its outline) is sized by its diameter
+    # alone: no chains, and its outline is no hole.
+    disc = None
+    if not d["lines"] and not d["arcs"] and d["circles"]:
+        disc = max(d["circles"], key=lambda cr: cr[1])
+    if disc is None and (1.0, 0.0) not in stations:
         problems.append("no chain along x")
-    if (0.0, 1.0) not in stations:
+    if disc is None and (0.0, 1.0) not in stations:
         problems.append("no chain along y")
     # Holes, slots and cut-outs, ISO 129-1 7.8 and ISO 15786: a lone
     # feature is located by its centre (a cut-out by any point of it);
@@ -863,6 +878,8 @@ def flat_problems(sheet, d, words, folded_solid, scale=1.0):
     slot_pts = {id(row[4]) for row in slot_rows}
     groups = {}
     for c, r in d["circles"]:
+        if disc is not None and (c, r) == disc:
+            continue
         groups.setdefault(("circle", round(2 * r, 1)), []).append((c, [c]))
     for row in slot_rows:
         centre, ends, w, L, pts = row
@@ -901,7 +918,10 @@ def flat_problems(sheet, d, words, folded_solid, scale=1.0):
         centres = [m[0] for m in members]
         n = len(members)
         pattern = None
-        if key[0] == "circle" and n >= 3:
+        # Four holes on the corners of a rectangle in a square-edged
+        # plate are set out from its edges, each on its own.
+        corners = n == 4 and disc is None and len({round(c[0], 2) for c in centres}) == 2 and len({round(c[1], 2) for c in centres}) == 2
+        if key[0] == "circle" and n >= 3 and not corners:
             pattern = ("polar", polar(centres))
         if pattern is None or pattern[1] is None:
             pattern = ("grid", grid(centres)) if n >= 6 else None
@@ -1111,6 +1131,8 @@ def flat_problems(sheet, d, words, folded_solid, scale=1.0):
             )
     if ext is not None:
         want = " × ".join(mm_text(x) for x in ext)
+        if disc is not None:
+            want = f"⌀{mm_text(2 * disc[1])} × {mm_text(t)}"
         if not any(want in w for w in words):
             problems.append(f"extents {want!r} not printed")
     return problems
@@ -1410,6 +1432,9 @@ def folded_problems(sheet, view, words):
     for name, axis, a, o_a, lo, hi in extents:
         c, sign = canon(a)
         local = [w * sign - o_a for w in claimed.get(c, [])]
+        # A round part's width across is its printed diameter.
+        if f"⌀{mm_text(hi - lo)}" in words:
+            continue
         if not local:
             problems.append(f"view {name}: nothing dimensioned along {axis}")
             continue
@@ -1426,13 +1451,26 @@ def folded_problems(sheet, view, words):
             if key in seen:
                 continue
             seen[key] = True
+            # A hole on the part's middle line is located by the centre
+            # line drawn there (a bar's holes at mid-height).
+            mids = {
+                ax: o_a + (hi - lo) / 2.0
+                for name, _, ax, o_a, lo, hi in extents
+                if name == v["name"]
+                for ax in [tuple(ax)]
+            }
             for a in (v["r"], v["u"]):
+                mid = mids.get(tuple(a))
+                if mid is not None and abs(dot(c, a) - mid) <= SAME:
+                    continue
                 if not located(a, dot(c, a)):
                     problems.append(
                         f"hole ⌀{mm_text(2 * rad)} at ({mm_text(c[0])}, {mm_text(c[1])}, {mm_text(c[2])}) not located along ({a[0]:g}, {a[1]:g}, {a[2]:g})"
                     )
             dia = mm_text(2 * rad)
-            if not any(w == f"⌀{dia}" or (w.endswith(f" × ⌀{dia}")) for w in words):
+            # A bore through a tube reads `⌀9 door` (through).
+            bare = [re.sub(r" (door|through|traversant)$", "", w) for w in words]
+            if not any(w == f"⌀{dia}" or (w.endswith(f" × ⌀{dia}")) for w in bare):
                 problems.append(f"no callout for ⌀{dia}")
 
     # Bends: table rows, tags and non-90° angles.
@@ -1479,6 +1517,8 @@ def folded_problems(sheet, view, words):
 
 def kg_text(w):
     """A weight as the lists print it."""
+    if 0.0 < w < 0.005:
+        return "< 0,01"
     v = round(w, 1) if w >= 10.0 else round(w, 2)
     s = f"{v:.2f}".rstrip("0").rstrip(".")
     return s.replace(".", ",")
@@ -1627,7 +1667,12 @@ def list_problems(doc, report, dxf_dir, prob):
             size = s.get("extents") or s.get("size")
             if size:
                 want = " × ".join(mm_text(v) for v in size)
-                if want not in bom:
+                # A bar, tube or disc names its section instead
+                # (`Koker 30 × 20 × 2, L = 590`, `Plaat ⌀60 × 6`): one
+                # entry holding every value of the size.
+                values = {mm_text(v) for v in size}
+                named = any(values <= set(re.findall(r"\d+(?:,\d+)?", w)) for w in bom)
+                if want not in bom and not named:
                     prob(f"{tag}: folded size {want!r} not printed")
             if s.get("weight") is not None and kg_text(s["weight"]) not in bom:
                 prob(f"{tag}: weight {kg_text(s['weight'])!r} not printed")
@@ -1679,6 +1724,9 @@ def list_problems(doc, report, dxf_dir, prob):
     bend = words_on(("bend",))
     for s in report["sheets"]:
         if s.get("kind") != "flat":
+            continue
+        # Wood, glass and other non-metal plates are not lasered.
+        if s.get("route") not in (None, "laser", "laser+bend", "plate"):
             continue
         try:
             d = read_dxf(os.path.join(dxf_dir, dxf_name(s["partIds"][0])))
