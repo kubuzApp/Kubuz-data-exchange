@@ -237,6 +237,23 @@ pub fn layout_clear(f: &Features, s: f64, lang: text::Lang, clear: [f64; 2]) -> 
     for b in &f.bends {
         sample(&Seg::Line { a: b.a, b: b.b }, s, &mut obstacles);
     }
+    // The centre marks of the holes and the centre lines over the view,
+    // as `draw` and the folded sheet draw them (3 mm past each end).
+    for ci in &f.circles {
+        let (cc, e) = ([ci.c[0] * s, ci.c[1] * s], (ci.r * s + 2.0).max(2.0));
+        sample_line([cc[0] - e, cc[1]], [cc[0] + e, cc[1]], &mut obstacles);
+        sample_line([cc[0], cc[1] - e], [cc[0], cc[1] + e], &mut obstacles);
+    }
+    for m in &f.marks {
+        let (a, b) = ([m[0][0] * s, m[0][1] * s], [m[1][0] * s, m[1][1] * s]);
+        let l = dist(a, b).max(1e-9);
+        let u = [(b[0] - a[0]) / l * 3.0, (b[1] - a[1]) / l * 3.0];
+        sample_line(
+            [a[0] - u[0], a[1] - u[1]],
+            [b[0] + u[0], b[1] + u[1]],
+            &mut obstacles,
+        );
+    }
     for l in &xs {
         sample_line(
             [l.p, l.from[1] * s],

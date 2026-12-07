@@ -120,6 +120,9 @@ fn concrete_glass_and_wood_weigh_as_themselves() {
     assert_eq!(super::flat::density("Gelaagd glas 8.8.2"), Some(2500.0));
     assert_eq!(super::flat::density("MDF"), Some(750.0));
     assert_eq!(super::flat::density("S235JR"), Some(7850.0));
+    assert!(super::flat::metal("S235JR"));
+    assert!(!super::flat::metal("Oak veneer MDF"));
+    assert!(!super::flat::metal("Wood"));
 }
 
 #[test]

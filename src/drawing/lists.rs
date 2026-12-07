@@ -22,6 +22,9 @@ pub enum Route {
     Plate,
     /// Drawn from a folded view: no flat pattern to cut.
     Folded,
+    /// Neither cut from metal nor bent: wood, glass, a casting, a part
+    /// the model gives as a mesh.
+    Other,
     /// Ordered as it is: no sheet, no blank.
     Bought,
 }
@@ -34,6 +37,7 @@ impl Route {
             Route::Bar => "bar",
             Route::Plate => "plate",
             Route::Folded => "folded",
+            Route::Other => "other",
             Route::Bought => "bought",
         }
     }
@@ -592,7 +596,10 @@ pub fn laser_table(rows: &[Row], lang: Lang) -> Table {
     ];
     let mut trows = Vec::new();
     let mut i = 0;
-    let cut: Vec<&Row> = rows.iter().filter(|r| r.blank.is_some()).collect();
+    let cut: Vec<&Row> = rows
+        .iter()
+        .filter(|r| matches!(r.route, Route::Laser | Route::LaserBend))
+        .collect();
     let mut grand = (0usize, 0.0f64, 0usize, 0.0f64, 0.0f64, true);
     let mut groups = 0;
     while i < cut.len() {
@@ -926,6 +933,7 @@ pub fn cover(doc: &mut Doc, page: usize, pages: usize, meta: &Meta, lang: Lang, 
                         Route::Bar => lang.t("route_bar").to_string(),
                         Route::Plate => lang.t("route_plate").to_string(),
                         Route::Folded => lang.t("folded_part").to_string(),
+                        Route::Other => lang.t("route_other").to_string(),
                         Route::Bought => lang.t("route_bought").to_string(),
                     },
                 ],

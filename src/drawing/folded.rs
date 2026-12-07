@@ -1262,6 +1262,10 @@ fn plan_views(
             .chain(proj.hidden.iter())
             .map(|s| vec![shift_seg(s)])
             .collect();
+        feat.marks = super::project::centre_axes(solid, &proj.basis)
+            .into_iter()
+            .map(|(p, q)| [shift(p), shift(q)])
+            .collect();
         feat.max = max;
         for axis in 0..2 {
             let axis_w = if axis == 0 { b.r } else { b.u };
@@ -2412,6 +2416,13 @@ pub fn sheet(
     } else {
         notes(&a, minor, lang)
     };
+    let mut note_lines = note_lines;
+    if let Some(m) = info.mirror_of {
+        note_lines.insert(
+            0,
+            format!("{}.", lang.t("mirror_of").replace("{}", &m.to_string())),
+        );
+    }
     let p = plan(
         &mut views,
         &note_lines,

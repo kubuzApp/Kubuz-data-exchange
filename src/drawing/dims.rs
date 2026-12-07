@@ -1619,7 +1619,8 @@ fn place_texts(ch: &mut Chain, s: f64, boxes: &mut Vec<[f64; 4]>, lines: &[[P2; 
     // isotonic regression on the slack; a value over a forbidden
     // interval is pinned beside it and the rest solved again.
     let pref: Vec<f64> = order.iter().map(|&i| local(mids[i])[0]).collect();
-    let widths: Vec<f64> = order.iter().map(|&i| tws[i] + 0.8).collect();
+    // A space of about one digit between two values, so they read apart.
+    let widths: Vec<f64> = order.iter().map(|&i| tws[i] + 2.0).collect();
     let mut target = pref.clone();
     let mut weight = vec![1.0; count];
     let mut tried: Vec<u8> = vec![0; count];

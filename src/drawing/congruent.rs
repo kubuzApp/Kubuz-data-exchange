@@ -93,7 +93,7 @@ fn close(a: &[f64], b: &[f64]) -> bool {
 }
 
 /// The 24 turns that map the axes onto the axes.
-fn axis_turns() -> Vec<[P3; 3]> {
+fn axis_turns(sign: f64) -> Vec<[P3; 3]> {
     let perms = [
         [0, 1, 2],
         [0, 2, 1],
@@ -109,7 +109,7 @@ fn axis_turns() -> Vec<[P3; 3]> {
             for (i, &j) in p.iter().enumerate() {
                 r[i][j] = if signs & (1 << i) == 0 { 1.0 } else { -1.0 };
             }
-            if det(&r) > 0.0 {
+            if det(&r) * sign > 0.0 {
                 out.push(r);
             }
         }
@@ -166,7 +166,7 @@ fn eigen(mut a: [P3; 3]) -> ([f64; 3], [P3; 3]) {
 
 /// The turns that carry the principal axes of `a` onto those of `b`, when
 /// each solid's three axes are distinct.
-fn principal_turns(a: &[P3], b: &[P3]) -> Vec<[P3; 3]> {
+fn principal_turns(a: &[P3], b: &[P3], sign: f64) -> Vec<[P3; 3]> {
     let axes = |v: &[P3]| {
         let c = centroid(v);
         let mut m = [[0.0; 3]; 3];
@@ -199,7 +199,7 @@ fn principal_turns(a: &[P3], b: &[P3]) -> Vec<[P3; 3]> {
                 r[i][j] = (0..3).map(|k| eb[i][k] * s[k] * ea[j][k]).sum();
             }
         }
-        if det(&r) > 0.0 {
+        if det(&r) * sign > 0.0 {
             out.push(r);
         }
     }
@@ -278,12 +278,18 @@ impl<'a> Matcher<'a> {
         if let Some(f) = self.seen.get(&(a, b)) {
             return *f;
         }
-        let f = self.compute(a, b);
+        let f = self.compute(a, b, 1.0);
         self.seen.insert((a, b), f);
         f
     }
 
-    fn compute(&mut self, a: usize, b: usize) -> Option<Fit> {
+    /// Whether solid `b` is the mirror image of solid `a`, turned and
+    /// moved: two parts the model builds apart, a left and a right.
+    pub fn mirrored(&mut self, a: usize, b: usize) -> bool {
+        a != b && self.compute(a, b, -1.0).is_some()
+    }
+
+    fn compute(&mut self, a: usize, b: usize, sign: f64) -> Option<Fit> {
         let (sa, sb) = (&self.solids[a], &self.solids[b]);
         if !comparable(sa) || !comparable(sb) {
             return None;
@@ -309,8 +315,8 @@ impl<'a> Matcher<'a> {
             let t = sub(cb, rc);
             lands(&sa.vertices, &grid, &r, t).then_some(Fit { r, t })
         };
-        axis_turns().into_iter().find_map(try_turn).or_else(|| {
-            principal_turns(&sa.vertices, &sb.vertices)
+        axis_turns(sign).into_iter().find_map(try_turn).or_else(|| {
+            principal_turns(&sa.vertices, &sb.vertices, sign)
                 .into_iter()
                 .find_map(try_turn)
         })
@@ -347,6 +353,29 @@ mod tests {
         .unwrap();
         s.id = format!("{at:?}");
         s
+    }
+
+    #[test]
+    fn a_left_and_a_right_are_mirrors_not_the_same_part() {
+        // Three arms of different lengths along x, y and z (a corner no
+        // turn makes into its mirror), and its mirror across x = 0.
+        let l = |sx: f64| {
+            let mut s = block([0.0; 3], [100.0, 20.0, 5.0], None);
+            for (at, size) in [
+                ([0.0, 20.0, 0.0], [20.0, 60.0, 5.0]),
+                ([0.0, 0.0, 5.0], [20.0, 20.0, 35.0]),
+            ] {
+                s.vertices.extend(block(at, size, None).vertices);
+            }
+            for v in &mut s.vertices {
+                v[0] *= sx;
+            }
+            s
+        };
+        let solids = vec![l(1.0), l(-1.0)];
+        let mut m = Matcher::new(&solids);
+        assert!(m.fit(0, 1).is_none());
+        assert!(m.mirrored(0, 1));
     }
 
     #[test]

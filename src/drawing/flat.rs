@@ -566,6 +566,57 @@ pub(crate) fn net_area(f: &Features) -> f64 {
     area
 }
 
+/// Whether the material is one a laser cuts and a press brake bends: not
+/// wood, board, glass, stone or rubber (an unknown name counts as metal).
+pub(crate) fn metal(material: &str) -> bool {
+    let m = material.to_uppercase();
+    ![
+        "CONCRETE",
+        "BETON",
+        "BÉTON",
+        "GLAS",
+        "VERRE",
+        "VSG",
+        "ESG",
+        "MDF",
+        "HPL",
+        "TRESPA",
+        "EPDM",
+        "RUBBER",
+        "CAOUTCHOUC",
+        "OAK",
+        "EIK",
+        "CHÊNE",
+        "CHENE",
+        "BEECH",
+        "BEUK",
+        "HÊTRE",
+        "WOOD",
+        "HOUT",
+        "BOIS",
+        "TIMBER",
+        "PINE",
+        "GRENEN",
+        "SPRUCE",
+        "VUREN",
+        "LARCH",
+        "LARIKS",
+        "MULTIPLEX",
+        "PLYWOOD",
+        "OSB",
+        "VENEER",
+        "FINEER",
+        "PLACAGE",
+        "STONE",
+        "STEEN",
+        "PIERRE",
+        "GRANIET",
+        "GRANITE",
+    ]
+    .iter()
+    .any(|n| m.contains(n))
+}
+
 /// Densities in kg/m³ by material name, for the weight when the meta
 /// gives none.
 pub fn density(material: &str) -> Option<f64> {

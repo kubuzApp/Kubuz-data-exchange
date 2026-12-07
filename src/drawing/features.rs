@@ -109,6 +109,10 @@ pub struct Features {
     pub xs: Vec<Ordinate>,
     pub ys: Vec<Ordinate>,
     pub max: P2,
+    /// Centre lines drawn over the view that are no edge of the part (the
+    /// axis of a tube, of a bore in its side wall): no ordinate comes from
+    /// them, but a callout keeps off them.
+    pub marks: Vec<[P2; 2]>,
 }
 
 pub fn features(blank: &Blank) -> Features {

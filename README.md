@@ -433,7 +433,15 @@ leaves out. A dimension value that does not fit a piece in the middle of
 a chain goes beyond the chain's end, after the end's own value, where no
 other row's extension line runs through it, and a product that stands on
 the view's z = 0 or goes into it (posts, footings) gets that floor as a
-dashed line across its general arrangement.
+dashed line across its general arrangement. A left and a right the model
+builds as two solids (a stringer foot each side) are found as mirror
+images: the later position says `Spiegelbeeld van pos 13` in the parts
+list and on its sheet. A sheet of wood, board, glass or stone is not cut
+by the laser: its route is `other` (cover: `overig`), as is a part the
+model gives as a mesh, and the laser list leaves it out. A sub-assembly
+sheet's title block gives that group's materials, weight and size. Chain
+values keep a digit's width apart, and a callout keeps off the centre
+marks of the holes and the centre lines across the view.
 
 Besides the file the export describes every sheet (`sheets`): its kind
 (`flat` or `folded`), paper, scale, where the blank sits, material, every

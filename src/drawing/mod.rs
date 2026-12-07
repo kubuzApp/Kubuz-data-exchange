@@ -576,7 +576,9 @@ pub fn write_drawings(view: &View, meta: &Meta) -> Result<DrawingsExport, String
         None if g.bought => lists::Route::Bought,
         None if bar::axis(&view.solids[g.solid]).is_some() => lists::Route::Bar,
         None if bar::plate(&view.solids[g.solid]).is_some() => lists::Route::Plate,
-        None => lists::Route::Folded,
+        None if folded::is_folded(&view.solids[g.solid]) => lists::Route::Folded,
+        None => lists::Route::Other,
+        Some(_) if !flat::metal(&g.material) => lists::Route::Other,
         Some(b) if b.bends.is_empty() => lists::Route::Laser,
         Some(_) => lists::Route::LaserBend,
     };
@@ -632,9 +634,16 @@ pub fn write_drawings(view: &View, meta: &Meta) -> Result<DrawingsExport, String
     }
     order.sort_by_key(|&g| class_of[g]);
     let pos_of: Vec<usize> = class_of.iter().map(|c| c + 1).collect();
-    let mirror_of = |g: &Group, matcher: &mut congruent::Matcher| -> Option<usize> {
+    let mirror_of = |gi: usize, matcher: &mut congruent::Matcher| -> Option<usize> {
+        let g = &groups[gi];
         if !g.mirror {
-            return None;
+            // A left and a right the model builds apart: the later
+            // position names the earlier.
+            return (0..groups.len())
+                .filter(|&i| pos_of[i] < pos_of[gi] && !groups[i].mirror)
+                .filter(|&i| groups[i].material == g.material && groups[i].bought == g.bought)
+                .find(|&i| matcher.mirrored(groups[i].solid, g.solid))
+                .map(|i| pos_of[i]);
         }
         (0..groups.len())
             .find(|&i| {
@@ -667,7 +676,7 @@ pub fn write_drawings(view: &View, meta: &Meta) -> Result<DrawingsExport, String
             holes: None,
             bends: Vec::new(),
             route: route_of(g),
-            mirror_of: mirror_of(g, &mut matcher),
+            mirror_of: mirror_of(gi, &mut matcher),
             page: 0,
         };
         if let Some(b) = &g.blank {
@@ -1195,12 +1204,50 @@ pub fn write_drawings(view: &View, meta: &Meta) -> Result<DrawingsExport, String
                     group_key: Some(assemblies[*g].0.clone()),
                     approval: false,
                 };
+                // The title block speaks of this sub-assembly: its own
+                // materials, weight and size.
+                let in_group: Vec<usize> = group_pages
+                    .iter()
+                    .filter(|(x, _)| x == g)
+                    .flat_map(|(_, m)| m.iter().copied())
+                    .collect();
+                let group_rows: Vec<lists::Row> =
+                    in_group.iter().map(|&i| rows[i].clone()).collect();
+                let group_meta = {
+                    let mut m = meta.clone();
+                    let mut materials: Vec<&str> = Vec::new();
+                    for r in &group_rows {
+                        if !r.material.is_empty() && !materials.contains(&r.material.as_str()) {
+                            materials.push(&r.material);
+                        }
+                    }
+                    let parts: Vec<assembly::Instance> = instances
+                        .iter()
+                        .copied()
+                        .filter(|i| in_group.contains(&i.row))
+                        .collect();
+                    let extents = assembly::scene(&parts).map(|(sc, _, _)| {
+                        let e = sc.extents();
+                        format!(
+                            "{} × {} × {}",
+                            text::mm(e[3] - e[0]),
+                            text::mm(e[4] - e[1]),
+                            text::mm(e[5] - e[2])
+                        )
+                    });
+                    m.summary = Summary {
+                        material: materials.join(", "),
+                        weight: lists::total_kg(&group_rows, lang, true),
+                        extents: extents.unwrap_or_default(),
+                    };
+                    m
+                };
                 let n = table.rows.len();
                 let r = assembly::sheet(
                     &mut doc,
                     page,
                     pages,
-                    meta,
+                    &group_meta,
                     lang,
                     &rows,
                     iso,
