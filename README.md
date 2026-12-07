@@ -541,7 +541,9 @@ cuts away where the colour map's alpha is under it: GLB `alphaMode: MASK`, that
 A solid may carry `occlusion` (0.24.0): ambient occlusion baked where the solid
 stands, a grey PNG or JPEG (white is open), laid on `mesh.uvs1` (a second 0..1
 coordinate per vertex, `v` counting down as in glTF). GLB writes it as the
-material's `occlusionTexture` on `TEXCOORD_1` (clamped, no mipmaps); USDZ as
+material's `occlusionTexture` on `TEXCOORD_1` (clamped, no mipmaps; a mesh without
+other uvs carries the same accessor as `TEXCOORD_0` too, since glTF numbers uv
+sets without gaps, 0.24.1); USDZ as
 `primvars:st1` and a `UsdUVTexture` read through a `UsdPrimvarReader_float2`
 whose `varname` is written out as `"st1"`, its `outputs:r` into the preview
 surface's `occlusion`. It works beside a tiling or uv texture set and a cutout.

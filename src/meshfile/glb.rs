@@ -271,6 +271,10 @@ impl Builder {
             attributes["TEXCOORD_0"] = json!(uv);
         }
         if let Some(uv) = g.uv1 {
+            // glTF numbers uv sets without gaps: a mesh with only the occlusion uvs carries them as set 0 too.
+            if g.uv.is_none() {
+                attributes["TEXCOORD_0"] = json!(uv);
+            }
             attributes["TEXCOORD_1"] = json!(uv);
         }
         self.meshes.push(json!({
