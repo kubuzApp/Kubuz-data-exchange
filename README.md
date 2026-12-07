@@ -424,7 +424,7 @@ In Rust: `kubuz_data_exchange::write_drawings_json(&view_json, &meta_json)`.
 
 ## Mesh files: GLB, STL, OBJ, USDZ
 
-`exportMesh(view, { format, name, lang, anchoring, share })` writes a 3D model to look at,
+`exportMesh(view, { format, name, lang, anchoring, share, quantize })` writes a 3D model to look at,
 render or print, from the same view the STEP writer reads, but from triangles:
 a part's solid must be `mesh` (the kernel's viewer triangles, or a bought
 part's). A B-rep solid has no triangles and is left out under `skipped`.
@@ -487,6 +487,14 @@ mesh once under an abstract `class Scope "Prototypes"` below the root and gives
 each part's `Geometry` a `prepend references` to it. Mirrored or scaled parts
 keep their own baked mesh. Without it (the default) every part has its own mesh,
 to animate or edit each one.
+
+`quantize: true` (GLB only, 0.21.0) halves the geometry for a viewer that reads
+`KHR_mesh_quantization`, such as three.js: positions are 16-bit integers over the
+mesh's box (one step for all three axes, so the normals stay true), normals 8-bit,
+and a child node under the part carries the mesh with the step as `scale` and the
+box as `translation`. The extension is required, so Scene Viewer, which reads only
+`KHR_texture_transform` and `KHR_materials_unlit`, gets the file without it. Since
+0.21.0 every GLB writes 16-bit indices where a mesh has fewer than 65 535 points.
 
 `anchoring: "floor"` or `"wall"` (USDZ only, other formats ignore it) writes
 Apple's `Preliminary_AnchoringAPI` on the root: a plane anchor, `horizontal`

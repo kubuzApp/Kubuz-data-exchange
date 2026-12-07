@@ -362,6 +362,13 @@ export type MeshOptions = {
    * turned for it.
    */
   anchoring?: "floor" | "wall";
+  /** GLB and USDZ: parts of the same solid and look, only turned or moved, share one mesh (for AR). */
+  share?: boolean;
+  /**
+   * GLB only: 16-bit positions and 8-bit normals (`KHR_mesh_quantization`,
+   * required), about half the geometry. For three.js; not for Scene Viewer.
+   */
+  quantize?: boolean;
 };
 
 /** One written file; `data` is base64. OBJ gives two: the `.obj` and its `.mtl`. */
