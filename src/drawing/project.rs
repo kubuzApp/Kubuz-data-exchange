@@ -1119,10 +1119,29 @@ pub fn project(solid: &Solid, topo: &Topology, basis: Basis, thickness: f64) -> 
             }
         }
     }
+    // Holes seen from the side are drawn by their bores (below), not by
+    // their rims seen edge-on.
+    let mut rim = vec![false; solid.edges.len()];
+    let walls = if side_bores(solid, &basis) {
+        rounds(solid, topo, &["wall"])
+    } else {
+        vec![]
+    };
+    for r in walls {
+        if dot(r.axis, basis.d).abs() > 1e-6 {
+            continue;
+        }
+        for (ei, fs) in topo.faces_of_edge.iter().enumerate() {
+            if fs.iter().any(|f| r.faces.contains(f)) {
+                rim[ei] = true;
+            }
+        }
+    }
     // Mask of the visible sharp lines; hidden and smooth samples under it
     // are dropped.
     for (ei, st) in states.iter().enumerate() {
-        if topo.smooth[ei] {
+        // A rim left out for its bore hides no outline under it.
+        if topo.smooth[ei] || rim[ei] {
             continue;
         }
         for (i, s) in st.iter().enumerate() {
@@ -1160,24 +1179,6 @@ pub fn project(solid: &Solid, topo: &Topology, basis: Basis, thickness: f64) -> 
             dot(face_normal(solid, fs[0], m), basis.d).abs() < 1e-3
         })
         .collect();
-    // Holes seen from the side are drawn by their bores (below), not by
-    // their rims seen edge-on.
-    let mut rim = vec![false; solid.edges.len()];
-    let walls = if side_bores(solid, &basis) {
-        rounds(solid, topo, &["wall"])
-    } else {
-        vec![]
-    };
-    for r in walls {
-        if dot(r.axis, basis.d).abs() > 1e-6 {
-            continue;
-        }
-        for (ei, fs) in topo.faces_of_edge.iter().enumerate() {
-            if fs.iter().any(|f| r.faces.contains(f)) {
-                rim[ei] = true;
-            }
-        }
-    }
     // Runs into segments.
     let mut visible = Vec::new();
     let mut smooth = Vec::new();

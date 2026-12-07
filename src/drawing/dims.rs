@@ -504,6 +504,8 @@ pub fn layout(f: &Features, blank_bends: &[BendLine], s: f64, lang: Lang) -> Lay
         // (or left) edge are dimensioned on that side, so no extension
         // line runs across the part to the far side.
         let mut hole_near: Vec<Station> = Vec::new();
+        // Copies of stations shared by both halves, for the near side.
+        let mut split_near: Vec<Station> = Vec::new();
         let half = f.max[1 - axis] / 2.0;
         let mut out_st: Vec<Station> = Vec::new();
         for o in ords {
@@ -545,7 +547,27 @@ pub fn layout(f: &Features, blank_bends: &[BendLine], s: f64, lang: Lang) -> Lay
                 });
             } else if is_hole {
                 let run = field_run(f, &sources, axis, o.value);
-                let near = o.points.iter().all(|p| dot(*p, e) < half - SAME);
+                let lower = |p: &&P2| dot(**p, e) < half - SAME;
+                let near = o.points.iter().all(|p| lower(&p));
+                // Holes at one height on both halves (a hinge cup left,
+                // a handle hole right) are each set out on their own side.
+                let both = !near && o.points.iter().any(|p| lower(&p));
+                if both {
+                    let low = o
+                        .points
+                        .iter()
+                        .filter(lower)
+                        .max_by(|a, b| (-dot(**a, e)).total_cmp(&(-dot(**b, e))));
+                    if let Some(&from) = low {
+                        split_near.push(Station {
+                            t: o.value,
+                            from,
+                            sources: sources.clone(),
+                            no_gap: false,
+                            run,
+                        });
+                    }
+                }
                 let st = Station {
                     t: o.value,
                     from: pick(if near { -1.0 } else { 1.0 }),
@@ -567,6 +589,12 @@ pub fn layout(f: &Features, blank_bends: &[BendLine], s: f64, lang: Lang) -> Lay
                     run: None,
                 });
             }
+        }
+        // The copies join a near chain of its own holes; alone they
+        // would only repeat the far chain.
+        if !hole_near.is_empty() {
+            hole_near.append(&mut split_near);
+            hole_near.sort_by(|a, b| a.t.total_cmp(&b.t));
         }
         let mut below: Vec<(&'static str, Vec<Station>)> = Vec::new();
         if !hole_near.is_empty() {
@@ -623,8 +651,17 @@ pub fn layout(f: &Features, blank_bends: &[BendLine], s: f64, lang: Lang) -> Lay
             for (kind, st) in rows {
                 let mut st = st.clone();
                 let (a, b) = end_stations(&outline, *n, *e, side, s, *lo, *hi);
-                st.insert(0, a);
-                st.push(b);
+                // Holes that all lie in one half along the chain are set
+                // out from that half's edge only (no closed chain, ISO
+                // 129-1); the overall size gives the rest.
+                let mid = (*lo + *hi) / 2.0;
+                let hole = *kind == "hole";
+                if !(hole && st.iter().all(|x| x.t > mid + SAME)) {
+                    st.insert(0, a);
+                }
+                if !(hole && st.iter().all(|x| x.t < mid - SAME)) {
+                    st.push(b);
+                }
                 let ch = place_chain(kind, *n, *e, side, line, st, s, boxes, hard);
                 line += SPACING + chain_rise(&ch);
                 let own = chain_lines(&ch, s);
@@ -2319,7 +2356,8 @@ mod tests {
             .find(|c| c.kind == "hole" && c.n[0] == 1.0)
             .unwrap();
         let values: Vec<f64> = hole.texts.iter().map(|t| t.value).collect();
-        assert_eq!(values, vec![12.0, 38.0]);
+        // The hole lies in the left half: set out from the left edge only.
+        assert_eq!(values, vec![12.0]);
         let outline = lo
             .chains
             .iter()
@@ -2333,5 +2371,56 @@ mod tests {
         let mut c = Content::new();
         draw(&lo, &f, &mut c, [50.0, 100.0]);
         assert!(c.as_str().contains(" Tj ET"));
+    }
+
+    #[test]
+    fn holes_near_the_right_edge_are_set_out_from_it() {
+        let rect = |w: f64, h: f64| {
+            vec![
+                Seg::Line {
+                    a: [0.0, 0.0],
+                    b: [w, 0.0],
+                },
+                Seg::Line {
+                    a: [w, 0.0],
+                    b: [w, h],
+                },
+                Seg::Line {
+                    a: [w, h],
+                    b: [0.0, h],
+                },
+                Seg::Line {
+                    a: [0.0, h],
+                    b: [0.0, 0.0],
+                },
+            ]
+        };
+        let blank = Blank {
+            zones: vec![],
+            loops: vec![
+                rect(245.0, 120.0),
+                vec![Seg::Circle {
+                    c: [155.0, 60.0],
+                    r: 7.0,
+                }],
+                vec![Seg::Circle {
+                    c: [210.0, 60.0],
+                    r: 7.0,
+                }],
+            ],
+            bends: vec![],
+            min: [0.0, 0.0],
+            max: [245.0, 120.0],
+            ..Default::default()
+        };
+        let f = super::super::features::features(&blank);
+        let lo = layout(&f, &[], 1.0, Lang::Nl);
+        let hole = lo
+            .chains
+            .iter()
+            .find(|c| c.kind == "hole" && c.n[0] == 1.0)
+            .unwrap();
+        let values: Vec<f64> = hole.texts.iter().map(|t| t.value).collect();
+        assert_eq!(values, vec![55.0, 35.0]);
     }
 }

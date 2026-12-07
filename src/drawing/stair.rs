@@ -282,7 +282,7 @@ fn pieces(
 
 /// Draws a chain of dimensions: pieces, the direction away from the
 /// view and the paper level of the line.
-pub type Chain = dyn Fn(&mut Content, &[(P2, P2, String)], P2, f64);
+pub type Chain<'a> = dyn Fn(&mut Content, &[(P2, P2, String)], P2, f64) + 'a;
 
 /// Draw a flight's stair dimensions: in its elevation the rise chain
 /// from the floor (or landing) over every tread to the arrival, the
@@ -300,7 +300,7 @@ pub fn draw(
     place: &Place,
     side: &dyn Fn([f64; 3]) -> P2,
     top: &dyn Fn([f64; 3]) -> P2,
-    chain: &Chain,
+    chain: &Chain<'_>,
 ) -> Vec<Dim> {
     let mut out = Vec::new();
     let last = f.treads.len() - 1;

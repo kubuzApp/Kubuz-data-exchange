@@ -531,7 +531,15 @@ group sheet that closes in on its group draws a narrow zigzag line along
 each edge where it cuts the rest; a group the rest hides wholly (spots
 under a roof) is drawn seen through the other groups. A chain value too
 long for a middle piece takes the room of an end piece beside it, whose own
-value then goes beyond its outer end.
+value then goes beyond its outer end. Holes that all lie in one half of a
+blank are set out from that half's edge only, not in a chain closed to the
+far edge (ISO 129-1); holes at one height on both halves (a hinge cup and a
+handle hole) are each set out on their own side. Balusters whose posts
+stand in a baluster's place on the same pitch are one run over the whole
+flight. A height's extension line stops at the end of a dashed floor line
+instead of running along it. Hole rims seen edge-on no longer break the
+outline over a bore, and a hidden line drawn twice is drawn once, so it
+stays dashed.
 
 Besides the file the export describes every sheet (`sheets`): its kind
 (`flat` or `folded`), paper, scale, where the blank sits, material, every

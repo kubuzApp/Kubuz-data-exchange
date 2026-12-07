@@ -824,7 +824,14 @@ def flat_problems(sheet, d, words, folded_solid, scale=1.0):
         if any(b - a <= 1e-6 for a, b in zip(ts, ts[1:])):
             problems.append(f"{label}: stations out of order")
         axis_chain = abs(u[0]) < 1e-9 or abs(u[1]) < 1e-9
-        if axis_chain and (abs(ts[0] - lo) > SAME or abs(ts[-1] - hi) > SAME):
+        # Holes all in one half are set out from that half's edge only
+        # (no closed chain, ISO 129-1).
+        mid = (lo + hi) / 2
+        one_half = c["kind"] == "hole" and (
+            (abs(ts[0] - lo) <= SAME and all(v < mid - SAME for v in ts[1:]))
+            or (abs(ts[-1] - hi) <= SAME and all(v > mid + SAME for v in ts[:-1]))
+        )
+        if axis_chain and not one_half and (abs(ts[0] - lo) > SAME or abs(ts[-1] - hi) > SAME):
             problems.append(
                 f"{label}: runs from {mm_text(ts[0])} to {mm_text(ts[-1])}, the metal from {mm_text(lo)} to {mm_text(hi)}"
             )

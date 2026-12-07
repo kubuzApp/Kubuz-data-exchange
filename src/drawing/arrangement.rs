@@ -98,6 +98,9 @@ struct Run {
     /// For a run that climbs (balusters along a flight), where the last
     /// part's extension line starts.
     edge_last: f64,
+    /// The height of the last part's centre (a climbing run's next bay
+    /// must lie on the same slope).
+    last_z: f64,
     /// Each part's scene object and the point its extension line ends on.
     ends: Vec<(usize, [f64; 3])>,
 }
@@ -229,6 +232,7 @@ fn runs(
                     pitch,
                     edge,
                     edge_last: edge,
+                    last_z: 0.0,
                     ends,
                 });
             }
@@ -257,8 +261,10 @@ fn runs(
                 line.sort_by(|&a, &b| centres[a][axis].total_cmp(&centres[b][axis]));
                 let c = |k: usize| centres[line[k]];
                 let step = |k: usize| (c(k + 1)[axis] - c(k)[axis], c(k + 1)[2] - c(k)[2]);
-                // Posts break a balustrade into bays: each stretch at one
-                // step is a run of its own.
+                // Posts break a balustrade into bays: the stretches at
+                // one step whose posts stand in a baluster's place on the
+                // same pitch are one run over the whole flight.
+                let mut merged: Vec<Run> = Vec::new();
                 let mut a = 0;
                 while a + 1 < line.len() {
                     let (pitch, rise) = step(a);
@@ -283,20 +289,45 @@ fn runs(
                         for &i in &line[a..=b] {
                             taken[i] = true;
                         }
-                        out.push(Run {
-                            pos: row.pos,
-                            axis,
-                            first: c(a)[axis],
-                            last: c(b)[axis],
-                            count: b - a,
-                            pitch,
-                            edge: edge_of(line[a]),
-                            edge_last: edge_of(line[b]),
-                            ends: Vec::new(),
+                        let bay = (
+                            c(a)[axis],
+                            c(b)[axis],
+                            b - a,
+                            edge_of(line[a]),
+                            edge_of(line[b]),
+                        );
+                        let joins = merged.last_mut().filter(|m| {
+                            let gap = (bay.0 - m.last) / pitch;
+                            (m.pitch - pitch).abs() <= SAME
+                                && ((bay.0 - m.last) * rise / pitch - (c(a)[2] - m.last_z)).abs()
+                                    <= 10.0 * SAME
+                                && gap > 1.5
+                                && (gap - gap.round()).abs() * pitch <= SAME
                         });
+                        match joins {
+                            Some(m) => {
+                                m.last = bay.1;
+                                m.count = ((bay.1 - m.first) / pitch).round() as usize;
+                                m.edge_last = bay.4;
+                                m.last_z = c(b)[2];
+                            }
+                            None => merged.push(Run {
+                                pos: row.pos,
+                                axis,
+                                first: bay.0,
+                                last: bay.1,
+                                count: bay.2,
+                                pitch,
+                                edge: bay.3,
+                                edge_last: bay.4,
+                                last_z: c(b)[2],
+                                ends: Vec::new(),
+                            }),
+                        }
                     }
                     a = b;
                 }
+                out.extend(merged);
             }
         }
     }
@@ -825,6 +856,48 @@ pub fn sheet(
         });
     }
     // No view names: first-angle projection says which view is which.
+    // The floor lines, dashed across the elevations: the floor, and for
+    // stairs every landing a flight arrives on. A height dimension's
+    // extension line that would run along one starts at its end instead.
+    let (floor_zs, floor_pad): (Vec<f64>, f64) = if !flights.is_empty() {
+        let mut floors = vec![ext[2], storey];
+        for f in flights {
+            for z in [f.start, f.arrival].into_iter().flatten() {
+                if !floors.iter().any(|x| (x - z).abs() < 1.0) {
+                    floors.push(z);
+                }
+            }
+        }
+        (floors, 3.0)
+    } else if ext[2] <= 0.5 && ext[5] > 0.5 {
+        (vec![0.0], 6.0)
+    } else {
+        (Vec::new(), 0.0)
+    };
+    let floor_ys: Vec<f64> = floor_zs.iter().map(|z| fy0 + (z - ext[2]) * s).collect();
+    let spans = [
+        [fx0 - floor_pad, fx1 + floor_pad],
+        [lx0 - floor_pad, lx1 + floor_pad],
+    ];
+    let off_floor = |pieces: &mut [(P2, P2, String)], v: P2| {
+        if v[1].abs() > 1e-9 {
+            return;
+        }
+        for piece in pieces.iter_mut() {
+            for p in [&mut piece.0, &mut piece.1] {
+                if !floor_ys.iter().any(|y| (p[1] - y).abs() < 0.05) {
+                    continue;
+                }
+                let off = |sp: &[f64; 2]| (sp[0] - p[0]).max(p[0] - sp[1]).max(0.0);
+                if let Some(sp) = spans.iter().min_by(|a, b| off(a).total_cmp(&off(b))) {
+                    let end = if v[0] < 0.0 { sp[0] } else { sp[1] };
+                    if (end - p[0]) * v[0] > 0.0 {
+                        p[0] = end;
+                    }
+                }
+            }
+        }
+    };
 
     // Dimensions.
     c.width(dims::NARROW);
@@ -892,6 +965,8 @@ pub fn sheet(
                 own
             };
             let level = base + p.row as f64 * ROW + 2.0;
+            let mut pieces = pieces;
+            off_floor(&mut pieces, v);
             chain(&mut c, &pieces, v, level);
             let a = p.along;
             let axis = if a[0].abs() > 0.999 || a[1].abs() > 0.999 {
@@ -971,19 +1046,19 @@ pub fn sheet(
                 0 => {
                     kx += 1.0;
                     (
-                        vec![
-                            (
-                                fp(ext[0], ext[5]),
-                                fp(r.first, r.edge),
-                                text::mm(r.first - ext[0]),
-                            ),
-                            (fp(r.first, r.edge), fp(r.last, r.edge_last), t.clone()),
-                            (
-                                fp(r.last, r.edge_last),
-                                fp(ext[3], ext[5]),
-                                text::mm(ext[3] - r.last),
-                            ),
-                        ],
+                        [(
+                            fp(ext[0], ext[5]),
+                            fp(r.first, r.edge),
+                            text::mm(r.first - ext[0]),
+                        )]
+                        .into_iter()
+                        .chain([(fp(r.first, r.edge), fp(r.last, r.edge_last), t.clone())])
+                        .chain([(
+                            fp(r.last, r.edge_last),
+                            fp(ext[3], ext[5]),
+                            text::mm(ext[3] - r.last),
+                        )])
+                        .collect(),
                         [0.0, 1.0],
                         fy1 + kx * ROW + 2.0,
                         "front",
@@ -992,19 +1067,19 @@ pub fn sheet(
                 1 => {
                     ky += 1.0;
                     (
-                        vec![
-                            (
-                                lp(ext[4], ext[2]),
-                                lp(r.last, r.edge_last),
-                                text::mm(ext[4] - r.last),
-                            ),
-                            (lp(r.last, r.edge_last), lp(r.first, r.edge), t.clone()),
-                            (
-                                lp(r.first, r.edge),
-                                lp(ext[1], ext[2]),
-                                text::mm(r.first - ext[1]),
-                            ),
-                        ],
+                        [(
+                            lp(ext[4], ext[2]),
+                            lp(r.last, r.edge_last),
+                            text::mm(ext[4] - r.last),
+                        )]
+                        .into_iter()
+                        .chain([(lp(r.last, r.edge_last), lp(r.first, r.edge), t.clone())])
+                        .chain([(
+                            lp(r.first, r.edge),
+                            lp(ext[1], ext[2]),
+                            text::mm(r.first - ext[1]),
+                        )])
+                        .collect(),
                         [0.0, -1.0],
                         -(fy0 - ky * ROW - 2.0),
                         "left",
@@ -1032,6 +1107,8 @@ pub fn sheet(
                     )
                 }
             };
+            let mut pieces = pieces;
+            off_floor(&mut pieces, v);
             chain(&mut c, &pieces, v, level);
             dimensions.push(DimReport {
                 kind: "run".into(),
@@ -1102,6 +1179,7 @@ pub fn sheet(
                 });
                 from = z;
             }
+            off_floor(&mut pieces, v);
             chain(&mut c, &pieces, v, line);
         }
     }
@@ -1119,17 +1197,9 @@ pub fn sheet(
     // The stairs: the floor and every landing a flight arrives on as a
     // dashed line across the elevations, then each flight's chains.
     if !flights.is_empty() {
-        let mut floors = vec![ext[2], storey];
-        for f in flights {
-            for z in [f.start, f.arrival].into_iter().flatten() {
-                if !floors.iter().any(|x| (x - z).abs() < 1.0) {
-                    floors.push(z);
-                }
-            }
-        }
         c.save();
         c.dash(&[4.0, 1.5], 0.0);
-        for z in &floors {
+        for z in &floor_zs {
             c.line(fp(ext[0], *z), [fx1 + 3.0, fp(0.0, *z)[1]]);
             c.line([fx0 - 3.0, fp(0.0, *z)[1]], fp(ext[0], *z));
             c.line([lx0 - 3.0, lp(0.0, *z)[1]], [lx1 + 3.0, lp(0.0, *z)[1]]);
@@ -1188,8 +1258,13 @@ pub fn sheet(
                 On::Left => lp(p[1], p[2]),
             };
             let top = |p: [f64; 3]| tp(p[0], p[1]);
+            let chain_off = |c: &mut Content, pieces: &[(P2, P2, String)], v: P2, line: f64| {
+                let mut pieces = pieces.to_vec();
+                off_floor(&mut pieces, v);
+                chain(c, &pieces, v, line);
+            };
             let drawn = stair::draw(
-                &mut c, f, *first, ext[2], show_pitch, &place, &side, &top, &chain,
+                &mut c, f, *first, ext[2], show_pitch, &place, &side, &top, &chain_off,
             );
             for d in drawn {
                 dimensions.push(DimReport {

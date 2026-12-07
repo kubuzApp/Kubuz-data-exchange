@@ -2715,6 +2715,10 @@ pub fn sheet(
                 }
                 run.clear();
             };
+            // A line drawn twice (the two faces of a thin wall give the
+            // same edge, once each way) goes out once: a dashed line back
+            // over itself fills its own gaps.
+            let mut seen: Vec<(P2, P2)> = Vec::new();
             for seg in segs {
                 match *seg {
                     Seg::Line { a, b } => {
@@ -2722,6 +2726,13 @@ pub fn sheet(
                         if dist(pa, pb) <= 0.02 {
                             continue;
                         }
+                        if seen.iter().any(|&(x, y)| {
+                            (dist(x, pa) < 0.25 && dist(y, pb) < 0.25)
+                                || (dist(x, pb) < 0.25 && dist(y, pa) < 0.25)
+                        }) {
+                            continue;
+                        }
+                        seen.push((pa, pb));
                         if run.last().is_some_and(|l| dist(*l, pa) > 1e-6) {
                             flush(c, &mut run);
                         }
