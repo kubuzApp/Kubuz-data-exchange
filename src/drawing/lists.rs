@@ -6,7 +6,7 @@
 use super::sheet::{self, Paper, TitleValues};
 use super::text::{self, Lang};
 use super::Meta;
-use crate::pdf::{Content, Doc};
+use crate::pdf::{font, Content, Doc};
 use crate::view::BendDirection;
 
 /// Which machine a part goes to, in dossier order.
@@ -286,7 +286,19 @@ impl Table {
                     for (i, cl) in self.cols.iter().enumerate() {
                         if let Some(s) = r.cells.get(i) {
                             if !s.is_empty() {
-                                let (t, th) = sheet::shrink_to(s, TEXT_H, cl.w - 2.0 * PAD);
+                                let room = cl.w - 2.0 * PAD;
+                                // A name too long for one line takes two.
+                                if !cl.right && font::width(s, 1.8) > room {
+                                    if let Some((l1, l2, th)) = two_lines(s, room) {
+                                        let lo = 0.55;
+                                        let hi = lo + th * (1.0 + 0.3) + 0.15;
+                                        c.text([cx + PAD, ry + hi], th, 0.0, &l1);
+                                        c.text([cx + PAD, ry + lo], th, 0.0, &l2);
+                                        cx += cl.w;
+                                        continue;
+                                    }
+                                }
+                                let (t, th) = sheet::shrink_to(s, TEXT_H, room);
                                 if cl.right {
                                     c.text_right(cx + cl.w - PAD, ry + 1.5, th, &t);
                                 } else {
@@ -307,6 +319,31 @@ impl Table {
         }
         y0
     }
+}
+
+/// `s` split at a space into two lines that each fit `w` mm, at the
+/// largest lettering from 1,8 down to 1,6 mm, or `None`.
+fn two_lines(s: &str, w: f64) -> Option<(String, String, f64)> {
+    for h in [1.8, 1.6] {
+        let mut best: Option<(String, String)> = None;
+        for (i, ch) in s.char_indices() {
+            if ch != ' ' {
+                continue;
+            }
+            let (a, b) = (s[..i].trim_end(), s[i..].trim_start());
+            if font::width(a, h) <= w && font::width(b, h) <= w {
+                let worse = |x: &(String, String)| font::width(&x.0, h).max(font::width(&x.1, h));
+                let cand = (a.to_string(), b.to_string());
+                if best.as_ref().is_none_or(|bst| worse(&cand) < worse(bst)) {
+                    best = Some(cand);
+                }
+            }
+        }
+        if let Some((a, b)) = best {
+            return Some((a, b, h));
+        }
+    }
+    None
 }
 
 /// A list page: its notes go in the remarks cell against the title
@@ -644,10 +681,17 @@ pub fn laser_table(rows: &[Row], lang: Lang) -> Table {
     ];
     let mut trows = Vec::new();
     let mut i = 0;
-    let cut: Vec<&Row> = rows
+    let mut cut: Vec<&Row> = rows
         .iter()
         .filter(|r| matches!(r.route, Route::Laser | Route::LaserBend))
         .collect();
+    // One group per material and thickness, thin to thick, in position
+    // order within it.
+    cut.sort_by(|a, b| {
+        a.material
+            .cmp(&b.material)
+            .then(a.thickness.total_cmp(&b.thickness))
+    });
     let mut grand = (0usize, 0.0f64, 0usize, 0.0f64, 0.0f64, true);
     let mut groups = 0;
     while i < cut.len() {

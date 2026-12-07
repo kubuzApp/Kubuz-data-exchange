@@ -686,6 +686,9 @@ pub struct AngleDim {
     pub radius: f64,
     pub at: P2,
     pub box_: [f64; 4],
+    /// The `c` leg is no line of the part (a cut line's extension past
+    /// the corner): drawn as an extension line too.
+    pub c_line: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -1228,6 +1231,7 @@ fn plan_views(
                         radius: ANGLE_R,
                         at: [0.0, 0.0],
                         box_: [0.0; 4],
+                        c_line: false,
                     });
                     // The saw is set from square: the same cut against
                     // the line square to the bar, the two adding up to 90°.
@@ -1251,6 +1255,7 @@ fn plan_views(
                         radius: ANGLE_R,
                         at: [0.0, 0.0],
                         box_: [0.0; 4],
+                        c_line: false,
                     });
                 }
             }
@@ -1454,6 +1459,7 @@ fn plan_views(
                     radius: ANGLE_R,
                     at: [0.0, 0.0],
                     box_: [0.0; 4],
+                    c_line: false,
                 });
             }
         }
@@ -1914,11 +1920,17 @@ fn place_extras(v: &mut ViewPlan, s: f64) {
     // line must not run through the first's value.
     for ang in &v.angles {
         let corner = [ang.corner[0] * s, ang.corner[1] * s];
+        // As found: an earlier layout may have turned the legs.
+        let a = if ang.c_line {
+            [-ang.a[0], -ang.a[1]]
+        } else {
+            ang.a
+        };
         sample_line(
             corner,
             [
-                corner[0] + ang.a[0] * (ANGLE_R + 2.0),
-                corner[1] + ang.a[1] * (ANGLE_R + 2.0),
+                corner[0] + a[0] * (ANGLE_R + 2.0),
+                corner[1] + a[1] * (ANGLE_R + 2.0),
             ],
             &mut obstacles,
         );
@@ -1926,51 +1938,94 @@ fn place_extras(v: &mut ViewPlan, s: f64) {
     for ang in &mut v.angles {
         let corner = [ang.corner[0] * s, ang.corner[1] * s];
         let tw = font::width(&ang.text, H);
-        let a0 = ang.a[1].atan2(ang.a[0]);
-        let mut sweep = ang.c[1].atan2(ang.c[0]) - a0;
-        while sweep > std::f64::consts::PI {
-            sweep -= std::f64::consts::TAU;
-        }
-        while sweep < -std::f64::consts::PI {
-            sweep += std::f64::consts::TAU;
-        }
-        // The value outside the arc: at its middle, else nearer one of
-        // its legs, else on a wider arc.
-        let mut r = ANGLE_R;
-        'fit: for k in 0..8 {
-            r = ANGLE_R + 4.0 * k as f64;
-            for frac in [0.5, 0.25, 0.75] {
-                let t = a0 + sweep * frac;
-                let dir = [t.cos(), t.sin()];
-                let centre = [
-                    corner[0] + dir[0] * (r + 2.5 + tw / 2.0),
-                    corner[1] + dir[1] * (r + 2.5 + H / 2.0),
-                ];
-                let at = [centre[0] - tw / 2.0, centre[1] - H / 2.0];
-                let bx = [at[0] - 0.8, at[1] - 0.8, at[0] + tw + 0.8, at[1] + H + 0.8];
-                // Its own extension line grows with the arc.
-                let mut own = Vec::new();
-                sample_line(
-                    corner,
-                    [
-                        corner[0] + ang.a[0] * (r + 2.0),
-                        corner[1] + ang.a[1] * (r + 2.0),
-                    ],
-                    &mut own,
-                );
-                let free = !hit(bx, &obstacles, &boxes) && !hit(bx, &own, &[]);
-                if k == 0 && frac == 0.5 || free {
-                    ang.at = at;
-                    ang.box_ = bx;
-                }
-                if free {
-                    break 'fit;
+        // The same angle lies between both legs turned half round (a saw
+        // cut's angle from square, on the cut line's extension): there
+        // when the first side has no room.
+        // From the legs as found, also when an earlier layout turned them.
+        let first = if ang.c_line {
+            ([-ang.a[0], -ang.a[1]], [-ang.c[0], -ang.c[1]])
+        } else {
+            (ang.a, ang.c)
+        };
+        let legs = |flip: bool| {
+            let (a, c) = if flip {
+                ([-first.0[0], -first.0[1]], [-first.1[0], -first.1[1]])
+            } else {
+                first
+            };
+            let a0 = a[1].atan2(a[0]);
+            let mut sweep = c[1].atan2(c[0]) - a0;
+            while sweep > std::f64::consts::PI {
+                sweep -= std::f64::consts::TAU;
+            }
+            while sweep < -std::f64::consts::PI {
+                sweep += std::f64::consts::TAU;
+            }
+            (a, c, a0, sweep)
+        };
+        // The value outside the arc: at its middle, else nearer one of its
+        // legs, else on the other side, else on a wider arc.
+        let mut found: Option<(bool, f64)> = None;
+        // A narrow angle (a saw cut's angle from square) sits in the sharp
+        // corner of the cut: its value goes first on the turned side, out
+        // in the open, and may stand just past a leg.
+        let narrow = legs(false).3.abs() < 0.45;
+        let sides: [bool; 2] = if narrow { [true, false] } else { [false, true] };
+        // The preferred side up to a few rows out, then the other side,
+        // then wider on the preferred side.
+        let order = (0..4)
+            .map(|k| (sides[0], k))
+            .chain((0..8).map(|k| (sides[1], k)))
+            .chain((4..8).map(|k| (sides[0], k)));
+        'fit: for (side, k) in order {
+            let r = ANGLE_R + 4.0 * k as f64;
+            for flip in [side] {
+                let (a, cl, a0, sweep) = legs(flip);
+                let fracs: &[f64] = if narrow {
+                    &[0.5, 1.6, -0.6]
+                } else {
+                    &[0.5, 0.25, 0.75]
+                };
+                for &frac in fracs {
+                    let t = a0 + sweep * frac;
+                    let dir = [t.cos(), t.sin()];
+                    let centre = [
+                        corner[0] + dir[0] * (r + 2.5 + tw / 2.0),
+                        corner[1] + dir[1] * (r + 2.5 + H / 2.0),
+                    ];
+                    let at = [centre[0] - tw / 2.0, centre[1] - H / 2.0];
+                    let bx = [at[0] - 0.8, at[1] - 0.8, at[0] + tw + 0.8, at[1] + H + 0.8];
+                    // Its own extension line grows with the arc.
+                    let mut own = Vec::new();
+                    sample_line(
+                        corner,
+                        [corner[0] + a[0] * (r + 2.0), corner[1] + a[1] * (r + 2.0)],
+                        &mut own,
+                    );
+                    if flip {
+                        sample_line(
+                            corner,
+                            [corner[0] + cl[0] * (r + 2.0), corner[1] + cl[1] * (r + 2.0)],
+                            &mut own,
+                        );
+                    }
+                    let free = !hit(bx, &obstacles, &boxes) && !hit(bx, &own, &[]);
+                    if (flip == sides[0] && k == 0 && frac == 0.5) || free {
+                        ang.at = at;
+                        ang.box_ = bx;
+                    }
+                    if free {
+                        found = Some((flip, r));
+                        break 'fit;
+                    }
                 }
             }
-            if k == 7 {
-                r = ANGLE_R;
-            }
         }
+        let (flip, r) = found.unwrap_or((sides[0], ANGLE_R));
+        let (a, c, a0, sweep) = legs(flip);
+        ang.a = a;
+        ang.c = c;
+        ang.c_line = flip;
         ang.radius = r;
         boxes.push(ang.box_);
         // The arc and the extension line are obstacles too.
@@ -2726,9 +2781,12 @@ pub fn sheet(
                         if dist(pa, pb) <= 0.02 {
                             continue;
                         }
+                        // Only lines long against the tolerance: the short
+                        // steps of a sampled ellipse are no repeats.
+                        let tol = (dist(pa, pb) / 4.0).min(0.25);
                         if seen.iter().any(|&(x, y)| {
-                            (dist(x, pa) < 0.25 && dist(y, pb) < 0.25)
-                                || (dist(x, pb) < 0.25 && dist(y, pa) < 0.25)
+                            (dist(x, pa) < tol && dist(y, pb) < tol)
+                                || (dist(x, pb) < tol && dist(y, pa) < tol)
                         }) {
                             continue;
                         }
@@ -2898,6 +2956,15 @@ pub fn sheet(
                     corner[1] + ang.a[1] * (r + 2.0),
                 ],
             );
+            if ang.c_line {
+                c.line(
+                    corner,
+                    [
+                        corner[0] + ang.c[0] * (r + 2.0),
+                        corner[1] + ang.c[1] * (r + 2.0),
+                    ],
+                );
+            }
             let a0 = ang.a[1].atan2(ang.a[0]).to_degrees();
             let a1 = ang.c[1].atan2(ang.c[0]).to_degrees();
             let mut sweep = a1 - a0;

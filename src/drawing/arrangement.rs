@@ -19,6 +19,8 @@ use super::sheet::Paper;
 use super::stair::{self, On};
 use super::text::{self, Lang};
 use super::Meta;
+
+type Pieces = Vec<(P2, P2, String)>;
 use crate::dxf::blank::P2;
 use crate::pdf::{font, Content, Doc};
 
@@ -437,6 +439,12 @@ pub fn plan(
     })
 }
 
+thread_local! {
+    /// Where extension lines of rows beyond the one being drawn leave the
+    /// part: its values move along their pieces to keep clear of them.
+    static AVOID: std::cell::RefCell<Vec<P2>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
 /// A chain of linear dimensions along `v` (unit, away from the part),
 /// every line at `level` (paper coordinate along `v`), the pieces in
 /// order from the chain's first end to its last. A value that does not
@@ -489,6 +497,11 @@ pub(super) fn chain(c: &mut Content, pieces: &[(P2, P2, String)], v: P2, level: 
             .2
             .split_once(" (=")
             .map(|(h, tl)| font::width(h, dims::H).max(font::width(&format!("(={tl}"), dims::H)));
+        // Count and pitch above the line, the total under it, in its own
+        // piece: no neighbour need give room.
+        if stack_w.is_some_and(|w| w + 2.0 <= (b[0] - a[0]).hypot(b[1] - a[1])) {
+            continue;
+        }
         for (j, from) in [(i + 1, b), (i - 1, a)] {
             if beside[j].is_some() || shifted[j].is_some() {
                 continue;
@@ -565,7 +578,7 @@ pub(super) fn chain(c: &mut Content, pieces: &[(P2, P2, String)], v: P2, level: 
                 &head,
             );
             let lw = font::width(&tail, dims::H);
-            let below = at(at(mid, ur, -lw / 2.0), up, -(TEXT_UP + dims::H));
+            let below = at(at(mid, ur, -lw / 2.0), up, -(1.2 + 0.8 * dims::H));
             c.text(below, dims::H, angle, &tail);
             continue;
         }
@@ -591,7 +604,11 @@ pub(super) fn chain(c: &mut Content, pieces: &[(P2, P2, String)], v: P2, level: 
         }
         let mid = shifted[i].unwrap_or(mid);
         let start = if tw + 2.0 <= span && !outside[i] {
-            at(at(mid, ur, -tw / 2.0), up, TEXT_UP)
+            at(
+                at(clear_of_lines(mid, a, b, ur, tw, &on_line), ur, -tw / 2.0),
+                up,
+                TEXT_UP,
+            )
         } else {
             // Beyond the outer end, clear of the arrowhead.
             let (end, out, k) = if i == 0 {
@@ -611,6 +628,34 @@ pub(super) fn chain(c: &mut Content, pieces: &[(P2, P2, String)], v: P2, level: 
             at(s, up, TEXT_UP)
         };
         c.text(start, dims::H, ur[1].atan2(ur[0]).to_degrees(), text);
+    }
+}
+
+/// The middle of a value within its piece `a`..`b`, moved along `ur` off
+/// the extension lines of rows beyond (`AVOID`), when it fits.
+fn clear_of_lines(mid: P2, a: P2, b: P2, ur: P2, tw: f64, on_line: &dyn Fn(P2) -> P2) -> P2 {
+    let along = |p: P2| p[0] * ur[0] + p[1] * ur[1];
+    let lines: Vec<f64> = AVOID.with(|v| v.borrow().iter().map(|p| along(on_line(*p))).collect());
+    let (lo, hi) = (along(a).min(along(b)), along(a).max(along(b)));
+    let m = along(mid);
+    let half = tw / 2.0 + 0.8;
+    let free = |x: f64| {
+        x - half >= lo + 0.5 && x + half <= hi - 0.5 && lines.iter().all(|l| (l - x).abs() > half)
+    };
+    if free(m) {
+        return mid;
+    }
+    let mut best: Option<f64> = None;
+    for l in &lines {
+        for x in [l + half + 0.01, l - half - 0.01] {
+            if free(x) && best.is_none_or(|bx| (x - m).abs() < (bx - m).abs()) {
+                best = Some(x);
+            }
+        }
+    }
+    match best {
+        Some(x) => [mid[0] + ur[0] * (x - m), mid[1] + ur[1] * (x - m)],
+        None => mid,
     }
 }
 
@@ -938,7 +983,7 @@ pub fn sheet(
                 Dir::Top => tp(q[0], q[1]),
                 _ => lp(q[1], q[2]),
             };
-            let pieces: Vec<(P2, P2, String)> = p
+            let pieces: Pieces = p
                 .points
                 .windows(2)
                 .zip(&p.texts)
@@ -1040,9 +1085,12 @@ pub fn sheet(
         }
         // The runs, one row each, inside the overall dimension.
         let (mut kx, mut ky, mut kz) = (0.0, 0.0, 0.0);
+        // Drawn once all are known: a row's values keep clear of the
+        // extension lines of the rows beyond it.
+        let mut rows: Vec<(Pieces, P2, f64)> = Vec::new();
         for r in &plan.runs {
             let t = run_text(r);
-            let (pieces, v, level, view): (Vec<(P2, P2, String)>, P2, f64, &str) = match r.axis {
+            let (pieces, v, level, view): (Pieces, P2, f64, &str) = match r.axis {
                 0 => {
                     kx += 1.0;
                     (
@@ -1109,7 +1157,7 @@ pub fn sheet(
             };
             let mut pieces = pieces;
             off_floor(&mut pieces, v);
-            chain(&mut c, &pieces, v, level);
+            rows.push((pieces, v, level));
             dimensions.push(DimReport {
                 kind: "run".into(),
                 axis: ["x", "y", "z"][r.axis].into(),
@@ -1122,11 +1170,22 @@ pub fn sheet(
                 first: Some(r.first),
             });
         }
+        for (k, (pieces, v, level)) in rows.iter().enumerate() {
+            let crossing: Vec<P2> = rows
+                .iter()
+                .enumerate()
+                .filter(|(j, (_, w, l))| *j != k && w == v && l > level)
+                .flat_map(|(_, (ps, _, _))| ps.iter().flat_map(|p| [p.0, p.1]))
+                .collect();
+            AVOID.with(|a| *a.borrow_mut() = crossing);
+            chain(&mut c, pieces, *v, *level);
+        }
+        AVOID.with(|a| a.borrow_mut().clear());
     }
 
     if let Some(b) = bays_shown {
         // The upright centres, chained above the runs.
-        let pieces: Vec<(P2, P2, String)> = b
+        let pieces: Pieces = b
             .centres
             .windows(2)
             .map(|w| (fp(w[0], b.top), fp(w[1], b.top), text::mm(w[1] - w[0])))

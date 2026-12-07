@@ -1054,7 +1054,15 @@ pub fn project(solid: &Solid, topo: &Topology, basis: Basis, thickness: f64) -> 
                 }
                 _ => fine2[ei][i],
             };
-            let behind = basis.depth(*p) - buf.at(q);
+            // The nearest of the pixel and its four neighbours: an edge on
+            // the rim of a face it bounds reads the face's own depth there,
+            // not a neighbour's rounding (a bar's end rim seen at an angle
+            // would else break into dashes).
+            let px = buf.px;
+            let behind = [[0.0, 0.0], [px, 0.0], [-px, 0.0], [0.0, px], [0.0, -px]]
+                .iter()
+                .map(|o| basis.depth(*p) - buf.at([q[0] + o[0], q[1] + o[1]]))
+                .fold(f64::INFINITY, f64::min);
             st.push(if behind <= tol {
                 State::Visible
             } else if behind <= thickness + 0.1 {

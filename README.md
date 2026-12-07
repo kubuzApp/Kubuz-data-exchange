@@ -539,7 +539,13 @@ stand in a baluster's place on the same pitch are one run over the whole
 flight. A height's extension line stops at the end of a dashed floor line
 instead of running along it. Hole rims seen edge-on no longer break the
 outline over a bore, and a hidden line drawn twice is drawn once, so it
-stays dashed.
+stays dashed. A run value (count above, total below) that fits its own
+piece stays there, and a value whose middle sits on an extension line of a
+farther row moves along its line clear of it. A narrow angle on a saw cut
+is written on the far side of the cut line's extension. The round end of a
+bar stays whole in the pictorial, where its edge lies on a face. Laser rows
+are grouped by material, then thickness, and a name too long for its cell
+takes two lines.
 
 Besides the file the export describes every sheet (`sheets`): its kind
 (`flat` or `folded`), paper, scale, where the blank sits, material, every
