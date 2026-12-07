@@ -538,6 +538,17 @@ cuts away where the colour map's alpha is under it: GLB `alphaMode: MASK`, that
 `alphaCutoff` and double sided; USDZ the colour texture's `outputs:a` into
 `opacity` with that `opacityThreshold`.
 
+A solid may carry `occlusion` (0.24.0): ambient occlusion baked where the solid
+stands, a grey PNG or JPEG (white is open), laid on `mesh.uvs1` (a second 0..1
+coordinate per vertex, `v` counting down as in glTF). GLB writes it as the
+material's `occlusionTexture` on `TEXCOORD_1` (clamped, no mipmaps); USDZ as
+`primvars:st1` and a `UsdUVTexture` read through a `UsdPrimvarReader_float2`
+whose `varname` is written out as `"st1"`, its `outputs:r` into the preview
+surface's `occlusion`. It works beside a tiling or uv texture set and a cutout.
+A solid with an occlusion map but no `uvs1` for every vertex is written without
+it and listed under `skipped` as `<solid> occlusion`. Each such solid gets a
+material of its own; `share` still shares the mesh among its parts.
+
 `share: true` (GLB and USDZ, 0.20.0) keeps the file small for AR: parts of the
 same solid and look that are only turned or moved (a row of equal tubes, bolts,
 shelves) use one mesh. GLB points their nodes at one glTF mesh; USDZ writes the

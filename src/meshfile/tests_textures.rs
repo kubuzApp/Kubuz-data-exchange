@@ -52,6 +52,8 @@ fn box_uvs_are_metres_along_the_strongest_normal_axis() {
         triangles: vec![[0, 1, 2]],
         uvs: Vec::new(),
         cutout: None,
+        uvs1: Vec::new(),
+        occlusion: None,
     };
     assert_eq!(box_uvs(&mesh), vec![[1.0, -2.0], [-2.0, 3.0], [1.0, 3.0]]);
 }
