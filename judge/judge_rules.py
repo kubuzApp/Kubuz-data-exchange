@@ -439,9 +439,11 @@ def r_k08(doc, pages):
     for p in parts:
         kb = key_box(p)
         grey = [s for s in p.strokes if s.grey > 0.3 and in_box(((s.a[0] + s.b[0]) / 2, (s.a[1] + s.b[1]) / 2), kb)]
-        black = [s for s in p.strokes if s.grey <= 0.3 and in_box(((s.a[0] + s.b[0]) / 2, (s.a[1] + s.b[1]) / 2), kb) and not p.in_title_block((s.a[0] + s.b[0]) / 2, (s.a[1] + s.b[1]) / 2, 0.5)]
-        if len(grey) < 3 or not black:
+        black = [s for s in p.strokes if s.grey <= 0.3 and s.width < 0.45 and in_box(((s.a[0] + s.b[0]) / 2, (s.a[1] + s.b[1]) / 2), kb) and not p.in_title_block((s.a[0] + s.b[0]) / 2, (s.a[1] + s.b[1]) / 2, 0.5)]
+        if len(grey) < 3:
             out.append((p, "geen sleutelbeeld van de samenstelling naast de titelhoek"))
+        elif not black:
+            out.append((p, "sleutelbeeld zonder dit stuk in het zwart"))
     return out
 
 
@@ -667,7 +669,7 @@ def r_s01(doc, pages):
     for group in sig.values():
         if len(group) > 1:
             for p in group[1:]:
-                out.append((p, f"zelfde tekening als {group[0].label} (zelfde maten, materiaal en afmetingen)"))
+                out.append((p, f"zelfde maten, materiaal en afmetingen als {group[0].label}: identiek (één blad, aantallen samen) of spiegelbeeld (dan de notitie 'Spiegelbeeld van {group[0].label.lower()}')"))
     return out
 
 

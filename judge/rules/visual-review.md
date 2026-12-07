@@ -29,7 +29,8 @@ asking, and without being misled?
   what it should be. No vague taste remarks.
 - Something wrong that no rule covers (a wrong number, a missing hole,
   a view that makes no sense, text that overlaps): report it with rule
-  `X00` and add a one-line proposal for a new rule under `new_rules`.
+  `X00` (the check accepts it) and add a one-line proposal for a new rule
+  under `new_rules`; it becomes a rule only when Dennis agrees.
   Do not invent new rules for taste; only for what would bother Dennis
   or the workshop.
 - Prices are not part of the dossier; never judge or mention them.

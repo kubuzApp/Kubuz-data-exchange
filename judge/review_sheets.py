@@ -113,7 +113,7 @@ def check(a):
     fails = 0
     for s in review.get("sheets", []):
         for f in s.get("findings", []):
-            if f.get("rule") not in rules:
+            if f.get("rule") not in rules and f.get("rule") != "X00":
                 problems.append(f"{s.get('file')}: unknown rule {f.get('rule')}")
             if f.get("verdict") == "fout":
                 fails += 1
