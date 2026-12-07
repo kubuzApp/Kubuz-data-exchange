@@ -283,7 +283,16 @@ pub fn layout_clear(f: &Features, s: f64, lang: text::Lang, clear: [f64; 2]) -> 
     // sheet around it is free, else in a column down the right side.
     let mut callouts = Vec::new();
     let mut groups: Vec<Group> = Vec::new();
-    for c in &f.circles {
+    // A bore through a tube shows its two holes as one circle.
+    let mut through: Vec<P2> = Vec::new();
+    for (i, c) in f.circles.iter().enumerate() {
+        if f.circles[..i]
+            .iter()
+            .any(|o| dist(o.c, c.c) < 0.05 && (o.r - c.r).abs() < 0.05)
+        {
+            through.push(c.c);
+            continue;
+        }
         let d = (c.r * 2.0 * 10.0).round() / 10.0;
         let anchor = [c.c[0] + c.r, c.c[1]];
         push_group(&mut groups, "diameter", d, (anchor, c.c));
@@ -296,11 +305,18 @@ pub fn layout_clear(f: &Features, s: f64, lang: text::Lang, clear: [f64; 2]) -> 
     for (kind, value, members) in &groups {
         let n = members.len();
         let sym = if *kind == "diameter" { "⌀" } else { "R" };
-        let t = if n > 1 {
+        let mut t = if n > 1 {
             format!("{n} × {sym}{}", text::mm(*value))
         } else {
             format!("{sym}{}", text::mm(*value))
         };
+        if *kind == "diameter"
+            && members
+                .iter()
+                .all(|m| through.iter().any(|c| dist(*c, m.1) < 0.05))
+        {
+            t = format!("{t} {}", lang.t("through"));
+        }
         let tw = font::width(&t, H);
         // The members, the one nearest the top right first: a callout
         // reads best there. The leader leaves a hole at 45°, else at

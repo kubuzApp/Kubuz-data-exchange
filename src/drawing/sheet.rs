@@ -578,6 +578,15 @@ pub fn title_values(c: &mut Content, paper: Paper, lang: Lang, v: &TitleValues) 
         let (t, h) = shrink_to(text, cell.vh, room);
         let x = bx + cell.x + vx;
         let y = by + cell.y + cell.vy;
+        // Too long for one line: two lines of the cell's height, broken at
+        // a comma or a space, rather than cut.
+        if !cell.centre && t != text {
+            if let Some((a, b)) = two_lines(text, LINE2_H, room) {
+                c.text([x, by + cell.y + 0.3 + LINE2_H + 0.4], LINE2_H, 0.0, &a);
+                c.text([x, by + cell.y + 0.3], LINE2_H, 0.0, &b);
+                return;
+            }
+        }
         if cell.centre {
             c.text_centred(x, y, h, &t);
         } else {
@@ -709,6 +718,33 @@ pub fn frame_form(
     c.solid();
     c.caps_butt_joins_round();
     Ok(c)
+}
+
+/// Text height of a value written on two lines in a title block row.
+const LINE2_H: f64 = 1.6;
+
+/// `text` broken in two at a comma or space so both halves fit `w` at
+/// height `h`; the break nearest the middle.
+fn two_lines(text: &str, h: f64, w: f64) -> Option<(String, String)> {
+    let mut best: Option<(f64, String, String)> = None;
+    for (i, ch) in text.char_indices() {
+        if ch != ' ' {
+            continue;
+        }
+        let (a, b) = (text[..i].trim_end(), text[i..].trim_start());
+        if a.is_empty() || b.is_empty() {
+            continue;
+        }
+        let (wa, wb) = (font::width(a, h), font::width(b, h));
+        if wa <= w && wb <= w {
+            let comma = if a.ends_with(',') { 0.0 } else { 1.0 };
+            let score = comma * 1000.0 + (wa - wb).abs();
+            if best.as_ref().is_none_or(|(s, _, _)| score < *s) {
+                best = Some((score, a.to_string(), b.to_string()));
+            }
+        }
+    }
+    best.map(|(_, a, b)| (a, b))
 }
 
 /// `text` at height `h`, or smaller (never under 1,8 mm), or cut with

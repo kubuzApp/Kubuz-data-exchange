@@ -404,6 +404,12 @@ pub fn write_drawings(view: &View, meta: &Meta) -> Result<DrawingsExport, String
         let Some(si) = view.solids.iter().position(|s| s.id == p.solid) else {
             return Err(format!("part {} points at unknown solid {}", p.id, p.solid));
         };
+        let mut p = p;
+        if p.thickness <= 0.0 && !p.bought {
+            if let Some((_, t)) = bar::plate(&view.solids[si]) {
+                p.thickness = t * p.scale;
+            }
+        }
         // A part of the same group that is another's solid turned and
         // moved is that part again: one sheet, its quantity counted.
         let alike = |g: &Group| {
@@ -462,7 +468,7 @@ pub fn write_drawings(view: &View, meta: &Meta) -> Result<DrawingsExport, String
             });
             continue;
         }
-        if solid.mesh.is_none() && folded::is_folded(solid) {
+        if solid.mesh.is_none() && folded::is_folded(solid) && bar::plate(solid).is_none() {
             if !meta.is_approval() && (p.mirror || (p.scale - 1.0).abs() > 1e-9) {
                 skipped.push(Skipped {
                     id: p.id,
@@ -917,6 +923,7 @@ pub fn write_drawings(view: &View, meta: &Meta) -> Result<DrawingsExport, String
             let mut v: Vec<usize> = iso
                 .owner
                 .iter()
+                .chain(iso.hidden.iter().map(|(o, _)| o))
                 .filter_map(|&o| owner_class.get(o).copied())
                 .collect();
             v.sort_unstable();
@@ -1198,6 +1205,7 @@ pub fn write_drawings(view: &View, meta: &Meta) -> Result<DrawingsExport, String
                 let seen: Vec<usize> = iso
                     .owner
                     .iter()
+                    .chain(iso.hidden.iter().map(|(o, _)| o))
                     .filter_map(|&o| owner_row.get(o).copied())
                     .collect();
                 let sub_rows: Vec<lists::Row> = members.iter().map(|&i| rows[i].clone()).collect();
@@ -1475,7 +1483,7 @@ mod tests_stair;
 
 /// A bought part's size as it is ordered: its box in its own frame,
 /// longest side first.
-fn order_size(solid: &crate::view::Solid) -> [f64; 3] {
+pub(super) fn order_size(solid: &crate::view::Solid) -> [f64; 3] {
     let mut e = [0, 1, 2].map(|i| {
         let (lo, hi) = solid
             .vertices

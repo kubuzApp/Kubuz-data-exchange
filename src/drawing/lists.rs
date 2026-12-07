@@ -320,6 +320,13 @@ pub fn begin(paper: Paper, lang: Lang, notes: &[&str]) -> (Content, [f64; 4]) {
     (c, paper.view_area(remarks.above(paper)))
 }
 
+/// The pocket left of the title block and its remarks (A3): a tall
+/// picture may run down into it.
+pub fn pocket(paper: Paper, notes: &[&str]) -> Option<[f64; 4]> {
+    let notes: Vec<String> = notes.iter().map(|n| n.to_string()).collect();
+    paper.pocket(sheet::Remarks::new(paper, &notes).beside(paper))
+}
+
 /// Where a table goes on a list page: against the frame, from its top
 /// right corner down to the title block (and the remarks on it).
 pub fn table_box(paper: Paper, notes: &[&str]) -> [f64; 4] {
@@ -787,6 +794,19 @@ pub struct CoverInfo<'a> {
     pub sections: Vec<(String, usize, usize)>,
 }
 
+/// The cover's word for a route.
+fn route_label(route: Route, lang: Lang) -> &'static str {
+    match route {
+        Route::Laser => lang.t("route_laser"),
+        Route::LaserBend => lang.t("route_bend"),
+        Route::Bar => lang.t("route_bar"),
+        Route::Plate => lang.t("route_plate"),
+        Route::Folded => lang.t("folded_part"),
+        Route::Other => lang.t("route_other"),
+        Route::Bought => lang.t("route_bought"),
+    }
+}
+
 /// Draw the cover into reserved page `page`.
 pub fn cover(doc: &mut Doc, page: usize, pages: usize, meta: &Meta, lang: Lang, info: &CoverInfo) {
     let paper = Paper::A4;
@@ -927,17 +947,64 @@ pub fn cover(doc: &mut Doc, page: usize, pages: usize, meta: &Meta, lang: Lang, 
                     } else {
                         format!("{}", r.page + 1)
                     },
-                    match r.route {
-                        Route::Laser => lang.t("route_laser").to_string(),
-                        Route::LaserBend => lang.t("route_bend").to_string(),
-                        Route::Bar => lang.t("route_bar").to_string(),
-                        Route::Plate => lang.t("route_plate").to_string(),
-                        Route::Folded => lang.t("folded_part").to_string(),
-                        Route::Other => lang.t("route_other").to_string(),
-                        Route::Bought => lang.t("route_bought").to_string(),
-                    },
+                    route_label(r.route, lang).to_string(),
                 ],
                 link: (r.route != Route::Bought).then_some(r.page),
+            });
+        }
+    }
+    if !listed {
+        // Too many parts for a row each: a row per route, with its
+        // sheets, in sheet order.
+        let mut routes = vec![
+            Route::Laser,
+            Route::LaserBend,
+            Route::Folded,
+            Route::Plate,
+            Route::Bar,
+            Route::Other,
+            Route::Bought,
+        ];
+        routes.sort_by_key(|&rt| {
+            info.rows
+                .iter()
+                .filter(|r| r.route == rt && rt != Route::Bought)
+                .map(|r| r.page)
+                .min()
+                .unwrap_or(usize::MAX)
+        });
+        for route in routes {
+            let of: Vec<&Row> = info.rows.iter().filter(|r| r.route == route).collect();
+            if of.is_empty() {
+                continue;
+            }
+            let pages_text = if route == Route::Bought {
+                "-".to_string()
+            } else {
+                let lo = of.iter().map(|r| r.page).min().unwrap_or(0);
+                let hi = of.iter().map(|r| r.page).max().unwrap_or(0);
+                if lo == hi {
+                    format!("{}", lo + 1)
+                } else {
+                    format!("{}–{}", lo + 1, hi + 1)
+                }
+            };
+            let count: usize = of.iter().map(|r| r.quantity()).sum();
+            table.rows.push(TRow {
+                kind: Kind::Normal,
+                cells: vec![
+                    format!(
+                        "    {} {} · {} {}",
+                        of.len(),
+                        lang.t("positions"),
+                        count,
+                        lang.t("pieces")
+                    ),
+                    pages_text,
+                    route_label(route, lang).to_string(),
+                ],
+                link: (route != Route::Bought)
+                    .then(|| of.iter().map(|r| r.page).min().unwrap_or(0)),
             });
         }
     }

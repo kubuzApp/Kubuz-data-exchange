@@ -148,6 +148,56 @@ impl Blank {
     }
 }
 
+/// `u`, or the direction of one of the outer skin's straight edges when
+/// the blank's box along that edge is less than 0.7 of the box along
+/// `u`: a strip lying slanted in its plane (a stair stringer) is laid
+/// along its length, not drawn and nested by its slanted box.
+fn square_to_edges(solid: &Solid, outer: &[usize], n: P3, u: P3) -> P3 {
+    let dot = |a: P3, b: P3| a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+    let area = |u: P3| {
+        let v = cross(n, u);
+        let (mut a0, mut a1, mut b0, mut b1) = (f64::MAX, f64::MIN, f64::MAX, f64::MIN);
+        for p in &solid.vertices {
+            let (a, b) = (dot(*p, u), dot(*p, v));
+            (a0, a1, b0, b1) = (a0.min(a), a1.max(a), b0.min(b), b1.max(b));
+        }
+        ((a1 - a0) * (b1 - b0), a1 - a0, b1 - b0)
+    };
+    let (base, _, _) = area(u);
+    let mut best: Option<(f64, P3)> = None;
+    for &fi in outer {
+        for le in solid.faces[fi].loops.iter().flatten() {
+            let Some(e) = solid.edges.get(le.edge) else {
+                continue;
+            };
+            if !matches!(solid.curves.get(e.curve), Some(Curve::Line)) {
+                continue;
+            }
+            let (a, b) = (solid.vertices[e.start], solid.vertices[e.end]);
+            let d = [b[0] - a[0], b[1] - a[1], b[2] - a[2]];
+            let d = [
+                d[0] - n[0] * dot(d, n),
+                d[1] - n[1] * dot(d, n),
+                d[2] - n[2] * dot(d, n),
+            ];
+            if dot(d, d) < 1.0 {
+                continue;
+            }
+            let d = unit(d);
+            let (ar, w, h) = area(d);
+            // The long side along the blank's x.
+            let d = if h > w { cross(n, d) } else { d };
+            if best.as_ref().is_none_or(|(x, _)| ar < *x) {
+                best = Some((ar, d));
+            }
+        }
+    }
+    match best {
+        Some((ar, d)) if ar < 0.7 * base => d,
+        _ => u,
+    }
+}
+
 /// The blank of `solid` seen from its outer skin. `mirror` flips it (a
 /// part placed by a mirror image) and `scale` sizes it (a part placed by a
 /// uniform scale); bend directions stay, because the skin a mirrored part
@@ -156,6 +206,40 @@ pub fn flat_blank(solid: &Solid, mirror: bool, scale: f64) -> Result<Blank, Stri
     if solid.mesh.is_some() {
         return Err("a mesh has no flat pattern".into());
     }
+    // A cap the kernel built as a bar cut short is cut from plate: its two
+    // end faces are the plate's skins.
+    if let Some((n, _)) = crate::drawing::bar::plate(solid) {
+        let mut plate = solid.clone();
+        let dot = |a: P3, b: P3| a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+        for f in plate.faces.iter_mut() {
+            let side = match solid.surfaces.get(f.surface) {
+                Some(Surface::Plane { normal, .. }) => {
+                    let m = unit(*normal);
+                    let m = if f.same_sense {
+                        m
+                    } else {
+                        [-m[0], -m[1], -m[2]]
+                    };
+                    dot(m, n)
+                }
+                _ => 0.0,
+            };
+            f.role = if side > 0.999 {
+                "outerSkin".into()
+            } else if side < -0.999 {
+                "innerSkin".into()
+            } else {
+                "wall".into()
+            };
+        }
+        if plate.faces.iter().filter(|f| f.role == "outerSkin").count() == 1 {
+            return flat_blank_of(&plate, mirror, scale);
+        }
+    }
+    flat_blank_of(solid, mirror, scale)
+}
+
+fn flat_blank_of(solid: &Solid, mirror: bool, scale: f64) -> Result<Blank, String> {
     let outer: Vec<usize> = (0..solid.faces.len())
         .filter(|&i| solid.faces[i].role == "outerSkin")
         .collect();
@@ -190,6 +274,7 @@ pub fn flat_blank(solid: &Solid, mirror: bool, scale: f64) -> Result<Blank, Stri
     } else {
         unit(any_perp(n))
     };
+    let u = square_to_edges(solid, &outer, n, u);
     let v = cross(n, u);
     let to2 = |p: P3| -> P2 {
         let x = dot(p, u) * scale;

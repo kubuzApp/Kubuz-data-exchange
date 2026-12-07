@@ -262,7 +262,9 @@ fn notes(blank: &Blank, f: &Features, info: &SheetInfo, lang: Lang, sections: bo
     // Material, thickness, sizes and the DXF file stand in the title
     // block; here only what the title block cannot say.
     let mut v = vec![format!("{}.", capital(lang.t("flat_sub")))];
-    v.push(lang.t("chain_note").to_string());
+    if !blank.bends.is_empty() {
+        v.push(lang.t("chain_note").to_string());
+    }
     if f.minor > 0 {
         v.push(lang.t("minor_note").to_string());
     }

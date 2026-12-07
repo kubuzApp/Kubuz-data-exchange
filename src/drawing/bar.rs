@@ -59,15 +59,39 @@ fn extent(solid: &Solid, d: P3) -> f64 {
 /// rolled ring and a slice thinner than half its section (a cap, an end
 /// plate: see [`plate`]) are not bars.
 pub fn axis(solid: &Solid) -> Option<P3> {
-    prism(solid).filter(|&d| !slice(solid, d))
+    prism(solid).filter(|&d| !slice(solid, d) && squat(solid, d).is_none())
 }
 
 /// A cap or end plate the kernel built as a bar cut short: its normal and
 /// thickness. The shop cuts it from plate, so it is drawn and listed as one.
 pub fn plate(solid: &Solid) -> Option<(P3, f64)> {
-    prism(solid)
-        .filter(|&d| slice(solid, d))
-        .map(|d| (d, extent(solid, d)))
+    let d = prism(solid)?;
+    if slice(solid, d) {
+        return Some((d, extent(solid, d)));
+    }
+    squat(solid, d)
+}
+
+/// A flat bar shorter than three times its width (a base plate, a hinge
+/// plate) is cut from plate, not sawn: its thin side's normal and the
+/// thickness.
+fn squat(solid: &Solid, d: P3) -> Option<(P3, f64)> {
+    let planes = (0..solid.faces.len())
+        .filter(|&i| skin(&solid.faces[i].role))
+        .filter(|&i| plane_normal(solid, i).is_some())
+        .count();
+    if planes != 4 || solid.faces.iter().any(|f| f.role == "innerSkin") {
+        return None;
+    }
+    let (a, b) = section_axes(solid, d)?;
+    let mut dirs = [
+        (d, extent(solid, d)),
+        (a, extent(solid, a)),
+        (b, extent(solid, b)),
+    ];
+    dirs.sort_by(|x, y| x.1.total_cmp(&y.1));
+    let [(n, t), (_, mid), (_, long)] = dirs;
+    (t < 0.5 * mid && long < 3.0 * mid).then_some((n, t))
 }
 
 fn slice(solid: &Solid, d: P3) -> bool {
@@ -280,6 +304,28 @@ pub fn section_axes(solid: &Solid, ax: P3) -> Option<(P3, P3)> {
             let area = |(a, b): &(P3, P3)| extent(solid, *a) * extent(solid, *b);
             area(x).total_cmp(&area(y))
         })
+}
+
+/// The smallest size across the bar: a flat bar's thickness, a round
+/// bar's diameter.
+pub fn section_min(solid: &Solid, ax: P3) -> f64 {
+    match section_axes(solid, ax) {
+        Some((a, b)) => extent(solid, a).min(extent(solid, b)),
+        None => {
+            let t = if ax[2].abs() < 0.9 {
+                [0.0, 0.0, 1.0]
+            } else {
+                [1.0, 0.0, 0.0]
+            };
+            let u = unit(cross(ax, t));
+            // A round section's vertices may lie on its seam only.
+            let topo = super::project::topology(solid);
+            super::project::rounds(solid, &topo, &["outerSkin"])
+                .iter()
+                .map(|r| 2.0 * r.radius)
+                .fold(extent(solid, u), f64::max)
+        }
+    }
 }
 
 /// The wall of an open section: the least distance between two outer

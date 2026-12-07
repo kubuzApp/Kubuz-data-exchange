@@ -793,7 +793,17 @@ pub fn layout(f: &Features, blank_bends: &[BendLine], s: f64, lang: Lang) -> Lay
     let h = f.max[1] * s;
     let mut callouts = Vec::new();
     let mut groups: Vec<Group> = Vec::new();
-    for c in &f.circles {
+    // A bore through a tube shows its two holes as one circle: one
+    // member, called out as through.
+    let mut through: Vec<P2> = Vec::new();
+    for (i, c) in f.circles.iter().enumerate() {
+        let twin = f.circles[..i]
+            .iter()
+            .any(|o| dist(o.c, c.c) < 0.05 && (o.r - c.r).abs() < 0.05);
+        if twin {
+            through.push(c.c);
+            continue;
+        }
         let d = (c.r * 2.0 * 10.0).round() / 10.0;
         let anchor = [c.c[0] + c.r, c.c[1]];
         push_group(&mut groups, "diameter", d, (anchor, c.c));
@@ -812,11 +822,18 @@ pub fn layout(f: &Features, blank_bends: &[BendLine], s: f64, lang: Lang) -> Lay
         .map(|(kind, value, members)| {
             let n = members.len();
             let sym = if kind == "diameter" { "⌀" } else { "R" };
-            let text = if n > 1 {
+            let mut text = if n > 1 {
                 format!("{n} × {sym}{}", text::mm(value))
             } else {
                 format!("{sym}{}", text::mm(value))
             };
+            if kind == "diameter"
+                && members
+                    .iter()
+                    .all(|m| through.iter().any(|c| dist(*c, m.1) < 0.05))
+            {
+                text = format!("{text} {}", lang.t("through"));
+            }
             Request {
                 kind,
                 value,
@@ -2084,32 +2101,97 @@ pub fn draw(lo: &Layout, f: &Features, c: &mut Content, o: P2) {
     }
 
     // Bend lines, extended past the outline, their notes and tags.
+    // A bend line and its leader run behind a dimension's value: broken
+    // round it, never through it.
+    let broken = |c: &mut Content, a: P2, b: P2| {
+        for (u, v) in gaps(a, b, &lo.boxes) {
+            c.line(pp(u), pp(v));
+        }
+    };
     for t in &lo.tags {
-        c.line(pp(t.line[0]), pp(t.line[1]));
+        broken(c, t.line[0], t.line[1]);
         if let Some((note, at, angle)) = &t.note {
             c.text(pp(*at), H, *angle, note);
         }
         if !t.shown {
             continue;
         }
-        let at = pp(t.at);
-        let far = pp(t.line[1]);
-        let d = [at[0] - far[0], at[1] - far[1]];
+        let far = t.line[1];
+        let d = [t.at[0] - far[0], t.at[1] - far[1]];
         let l = (d[0] * d[0] + d[1] * d[1]).sqrt();
         if l > TAG_R + 0.6 {
             let u = [d[0] / l, d[1] / l];
-            c.line(far, add(at, u, -TAG_R));
+            broken(c, far, add(t.at, u, -TAG_R));
         }
+        let at = pp(t.at);
         c.circle(at, TAG_R);
         c.text_centred(at[0], at[1] - H / 2.0 + 0.2, H - 0.4, &t.nr.to_string());
     }
     c.restore();
 }
 
+/// The pieces of segment `a`-`b` outside every box, a little margin
+/// kept round each.
+fn gaps(a: P2, b: P2, boxes: &[[f64; 4]]) -> Vec<(P2, P2)> {
+    const PAD: f64 = 0.5;
+    let d = [b[0] - a[0], b[1] - a[1]];
+    let mut cuts: Vec<(f64, f64)> = boxes
+        .iter()
+        .filter_map(|bx| {
+            let (mut t0, mut t1) = (0.0f64, 1.0f64);
+            for (p, q) in [
+                (-d[0], a[0] - (bx[0] - PAD)),
+                (d[0], (bx[2] + PAD) - a[0]),
+                (-d[1], a[1] - (bx[1] - PAD)),
+                (d[1], (bx[3] + PAD) - a[1]),
+            ] {
+                if p.abs() < 1e-12 {
+                    if q < 0.0 {
+                        return None;
+                    }
+                } else {
+                    let r = q / p;
+                    if p < 0.0 {
+                        t0 = t0.max(r);
+                    } else {
+                        t1 = t1.min(r);
+                    }
+                }
+            }
+            (t1 - t0 > 1e-9).then_some((t0, t1))
+        })
+        .collect();
+    cuts.sort_by(|x, y| x.0.total_cmp(&y.0));
+    let at = |t: f64| [a[0] + d[0] * t, a[1] + d[1] * t];
+    let mut out = Vec::new();
+    let mut from = 0.0;
+    for (t0, t1) in cuts {
+        if t0 > from + 1e-9 {
+            out.push((at(from), at(t0)));
+        }
+        from = from.max(t1);
+    }
+    if from < 1.0 - 1e-9 {
+        out.push((at(from), at(1.0)));
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::dxf::blank::{Blank, Seg};
+
+    #[test]
+    fn a_line_is_broken_round_a_value() {
+        let g = gaps([0.0, 0.0], [10.0, 0.0], &[[4.0, -1.0, 6.0, 1.0]]);
+        assert_eq!(g.len(), 2);
+        assert!((g[0].1[0] - 3.5).abs() < 1e-9 && (g[1].0[0] - 6.5).abs() < 1e-9);
+        assert_eq!(
+            gaps([0.0, 5.0], [10.0, 5.0], &[[4.0, -1.0, 6.0, 1.0]]).len(),
+            1
+        );
+    }
 
     #[test]
     fn chains_run_from_edge_to_edge() {

@@ -205,3 +205,25 @@ fn holes_on_a_bars_middle_get_a_centre_line_not_an_ordinate() {
     assert_eq!(ords.len(), 1);
     assert!(mids.is_empty());
 }
+
+#[test]
+fn a_cap_cut_short_from_a_bar_has_a_flat_blank() {
+    let mut caps = 0;
+    for s in solids("cap_plates") {
+        if super::bar::plate(&s).is_some() {
+            caps += 1;
+            let b = crate::dxf::blank::flat_blank(&s, false, 1.0);
+            assert!(b.is_ok(), "{:?}", b.err());
+        }
+    }
+    assert!(caps > 0);
+}
+
+#[test]
+fn a_flat_bar_shorter_than_three_widths_is_a_plate() {
+    let s = &solids("base_plate")[0];
+    assert!(super::bar::axis(s).is_none());
+    let (_, t) = super::bar::plate(s).expect("a base plate is cut from plate");
+    assert!((t - 15.0).abs() < 1e-6, "{t}");
+    assert!(crate::dxf::blank::flat_blank(s, false, 1.0).is_ok());
+}

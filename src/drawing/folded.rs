@@ -2548,11 +2548,16 @@ pub fn sheet(
             (None, _) if info.thickness > 0.0 => format!("{} mm", text::mm(info.thickness)),
             (None, Some(w)) => format!("{} mm", text::mm(w)),
             // Glass, wood or stone: its smallest size.
-            (None, None) if ext_t.is_some() => format!("{} mm", text::mm(ext_t.unwrap_or(0.0))),
-            (None, None) if !super::flat::metal(info.material) => format!(
+            (None, None) if !super::flat::metal(info.material) => {
+                format!("{} mm", text::mm(super::order_size(solid)[2]))
+            }
+            // A solid bar: across its section (a flat's thickness, a
+            // round's diameter), never its length.
+            (None, None) if bar.is_some() => format!(
                 "{} mm",
-                text::mm(bbox.iter().cloned().fold(f64::INFINITY, f64::min))
+                text::mm(bar.map_or(0.0, |ax| super::bar::section_min(solid, ax)))
             ),
+            (None, None) if ext_t.is_some() => format!("{} mm", text::mm(ext_t.unwrap_or(0.0))),
             (None, None) => String::new(),
         },
         weight: info

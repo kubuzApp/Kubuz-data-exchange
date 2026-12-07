@@ -365,6 +365,13 @@ fn crop(iso: &Iso, b: [f64; 4]) -> Iso {
         owner: Vec::new(),
         thin: Vec::new(),
         bbox: b,
+        hidden: iso
+            .hidden
+            .iter()
+            .filter(|(_, c)| c[0] >= b[0] && c[0] <= b[2] && c[1] >= b[1] && c[1] <= b[3])
+            .copied()
+            .collect(),
+        spans: iso.spans.clone(),
     };
     for (k, pl) in iso.polylines.iter().enumerate() {
         let mut cur: Vec<P2> = Vec::new();
@@ -508,8 +515,24 @@ pub fn sheet(
         area[2] - mx,
         bom_bottom - 6.0 - my,
     ];
+    // A tall picture may run down left of the title block.
+    let column = lists::pocket(paper, &notes).map(|p| {
+        [
+            area[0] + mx,
+            p[1] + my,
+            p[2].min(bx - 6.0) - mx,
+            area[3] - my,
+        ]
+    });
     let below = has_bom && fit(under) > fit(left) * 1.001;
-    let [px0, py0, px1, py1] = if below { under } else { left };
+    let tall =
+        column.filter(|c| fit(*c) > fit(left).max(if below { fit(under) } else { 0.0 }) * 1.001);
+    let below = below && tall.is_none();
+    let [px0, py0, px1, py1] = match tall {
+        Some(c) => c,
+        None if below => under,
+        None => left,
+    };
     let bx = if below { area[2] + 4.0 } else { bx };
     let s = fit([px0, py0, px1, py1]);
     let scale_text = text::scale(s);
@@ -529,11 +552,19 @@ pub fn sheet(
     // Which marked rows are too small to point at: they go to a detail
     // view when there is room for one beside the parts list.
     let size = row_sizes(iso, owner_row, &pm, rows.len());
+    // A part only glimpsed between others (a strip behind a frame) is
+    // pointed at where it shows; only a part small as a whole is enlarged.
+    let mut whole = vec![0.0f64; rows.len()];
+    for (o, span) in iso.spans.iter().enumerate() {
+        if let Some(&r) = owner_row.get(o) {
+            whole[r] = whole[r].max(span * s);
+        }
+    }
     let tiny: Vec<usize> = pg
         .marked
         .iter()
         .copied()
-        .filter(|&r| size[r] < TINY)
+        .filter(|&r| size[r] > 0.0 && size[r] < TINY && whole[r] < 4.0 * TINY)
         .collect();
     let free = [bx, area[1], area[2], bom_bottom - 8.0];
     let detail_d = (free[2] - free[0]).min(free[3] - free[1]) - 2.0 * (RING + BALLOON_R) - 8.0;
@@ -594,10 +625,10 @@ pub fn sheet(
     }
 
     // The balloons on the main picture.
-    let room = if below {
-        [area[0], area[1], area[2], bom_bottom - 4.0]
-    } else {
-        [area[0], area[1], bx - 4.0, area[3]]
+    let room = match tall {
+        Some(c) => [area[0], c[1] - my, c[2] + mx, area[3]],
+        None if below => [area[0], area[1], area[2], bom_bottom - 4.0],
+        None => [area[0], area[1], bx - 4.0, area[3]],
     };
     let mut balloons_out = Vec::new();
     let anchors = balloons::anchors(iso, &|o| marked_key(o, &on_main), &pm, bbox);

@@ -461,6 +461,23 @@ thickness, plastics (PE, PP, PVC, PA, POM, PMMA, PC) weigh as themselves
 and stay off the laser list, and a tangent line that hugs an outline on
 paper (the round corners of a thin tube's side) is left out.
 
+The thickness in a title block is never a length: a sheet's thickness, a
+bar's smallest size across (a round bar's diameter), or a non-metal part's
+smallest size. A title block value too long for its cell goes on two
+lines. When the cover cannot list each part it gives one row per route
+with its pages and counts. A blank lying at a slant to its straight outer
+edge is turned square to it (a stringer plate's sheet is 4860 × 250, not
+3975 × 2800). A cap or end plate the kernel built as a bar cut short, and
+a flat bar shorter than three times its width (a base plate, a hinge
+plate), is cut from plate: it gets a blank, a face-on sheet with every
+hole dimensioned, a thickness and a weight, and a line on the laser list.
+A bore through a tube is called out once as `⌀9 door`. A part out of
+sight in the assembly picture (inside a post, behind a frame, a pane of
+glass) still gets its balloon, its leader ending where the part sits; a
+detail view only enlarges a part that is small as a whole. A tall
+assembly picture may run down left of the title block. Bend lines and
+their leaders are broken round a dimension's value.
+
 Besides the file the export describes every sheet (`sheets`): its kind
 (`flat` or `folded`), paper, scale, where the blank sits, material, every
 chain with its stations and the features that put them there, every section
