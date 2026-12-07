@@ -942,6 +942,95 @@ def r_m09(doc, pages):
     return out
 
 
+NON_METAL = re.compile(r"\b(glas|glass|verre|hout|wood|timber|bois|mdf|hpl|beton|concrete|béton|rubber|epdm|pe|pvc|multiplex|plywood)\b", re.I)
+BENT_ROUTE = re.compile(r"plooi|geplooid|bent|bend|pli", re.I)
+BOUGHT_ROUTE = re.compile(r"aankoop|bought|achat", re.I)
+
+
+def cover_routes(pages):
+    """Position number -> (name, route) from the cover's contents table."""
+    out = {}
+    for p in pages:
+        if p.kind != "cover":
+            continue
+        for s in p.spans:
+            m = re.match(r"^Pos (\d+) · (.*)$", s.text)
+            if not m:
+                continue
+            right = [t for t in p.spans if abs(t.cy - s.cy) < 1.2 and t.x0 > s.x1 + 5 and not t.text.isdigit()]
+            route = " ".join(t.text for t in sorted(right, key=lambda t: t.x0))
+            out[int(m.group(1))] = (m.group(2), route, p)
+    return out
+
+
+def r_s08(doc, pages):
+    out = []
+    routes = cover_routes(pages)
+    sheets = {}
+    for p in pages:
+        m = re.match(r"^Pos (\d+)", p.label)
+        if p.kind == "part" and m:
+            sheets[int(m.group(1))] = p
+    for pos, (name, route, cover) in sorted(routes.items()):
+        sheet = sheets.get(pos)
+        if is_bought(name) and not BOUGHT_ROUTE.search(route):
+            out.append((cover, f"pos {pos} '{name[:40]}' is een aankoopdeel maar de route zegt '{route}'"))
+        elif sheet is not None and BENT_ROUTE.search(route) and not any(t.text.startswith(BEND_WORDS) for t in sheet.drawing_spans()):
+            what = "een profiel" if is_profile(sheet) else "een stuk zonder plooitabel"
+            out.append((cover, f"pos {pos} '{name[:40]}' staat als '{route}' maar is {what}"))
+    return out
+
+
+def r_s09(doc, pages):
+    out = []
+    for p in pages:
+        if p.kind != "laser":
+            continue
+        heads = [s.text for s in p.spans if "·" in s.text and NON_METAL.search(s.text)]
+        bad = heads
+        if bad:
+            out.append((p, "niet-metaal in de laserlijst: " + ", ".join(bad[:6])))
+    return out
+
+
+def r_a05(doc, pages):
+    out = []
+    whole = next((p for p in pages if p.kind == "assembly"), None)
+    if whole is None:
+        return out
+    for p in pages:
+        if p.kind != "subassembly":
+            continue
+        same = [k for k in ("weight", "extents") if p.fields.get(k) and p.fields.get(k) == whole.fields.get(k)]
+        if same:
+            names = {"weight": "gewicht", "extents": "afmetingen"}
+            out.append((p, "titelhoek geeft " + " en ".join(f"{names[k]} van het geheel ({p.fields[k]})" for k in same) + " in plaats van die van de deelsamenstelling"))
+    return out
+
+
+EXECUTION = (
+    ("uitvoeringsklasse EN 1090-2", re.compile(r"1090|EXC\s?\d", re.I)),
+    ("lasklasse ISO 5817", re.compile(r"5817")),
+    ("standaard keelnaad", re.compile(r"\ba\s?=\s?\d|a\s?min|keelnaad|throat|gorge", re.I)),
+    ("afwerking en kleur", re.compile(r"afwerking|finish|finition|RAL\s?\d|verzinkt|galvani|galva|poedercoat|lak\b", re.I)),
+    ("te behandelen oppervlakte", re.compile(r"\d\s?m²|\d\s?m2\b")),
+)
+
+
+def r_a07(doc, pages):
+    out = []
+    for p in pages:
+        if p.kind != "assembly":
+            continue
+        text = " ".join(s.text for s in p.spans)
+        missing = [name for name, pat in EXECUTION if not pat.search(text)]
+        if not re.search(r"\d", p.fields.get("weight", "")):
+            missing.append("totaalgewicht")
+        if missing:
+            out.append((p, "titelhoek of notities van de samenstelling missen: " + ", ".join(missing)))
+    return out
+
+
 RULES = {
     "K01": r_k01,
     "K02": r_k02,
@@ -963,7 +1052,11 @@ RULES = {
     "S03": r_s03,
     "S04": r_s04,
     "S05": r_s05,
+    "S08": r_s08,
+    "S09": r_s09,
     "A01": r_a01,
+    "A05": r_a05,
+    "A07": r_a07,
     "T01": r_t01,
 }
 

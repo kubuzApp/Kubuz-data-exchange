@@ -45,6 +45,8 @@ Hoe een ronde loopt: [`LOOP.md`](LOOP.md).
 | M07 | Gatposities mogen coördinaten zijn (één lijntje met de maat); het nulpunt staat één keer aangeduid met het open cirkeltje van ISO 129-1. | visueel | 2026-12-03 |
 | M08 | Alleen aanzichten die iets tonen: geen hulpaanzicht van een smal randje zonder kenmerk. Een gatenpatroon wordt in het aanzicht getoond waar het in ligt. | visueel | 2026-12-03 |
 | M09 | Maatteksten raken elkaar niet en er loopt geen lijn door een maattekst. | auto | 2026-12-07 |
+| M10 | Elk gat heeft een diameter en een plaats, en het aantal in "n × ⌀" is het aantal getekende gaten. Gaten, kommen en uitsparingen die de naam of een notitie belooft, staan erop. | visueel | 2026-12-07 |
+| M11 | Een maattekst staat op zijn eigen maatlijn, nooit los ervan. | visueel | 2026-12-07 |
 
 ## Profielen en buizen
 
@@ -66,6 +68,9 @@ Hoe een ronde loopt: [`LOOP.md`](LOOP.md).
 | S05 | Elke positie in de stuklijst heeft een gewicht, profielen ook. Het voorblad en de titelhoek van de samenstelling geven het totaalgewicht. | auto | 2026-12-07 |
 | S06 | Titelhoek, stuklijst en aanzichten geven voor een stuk dezelfde sectie en maat, en een profiel altijd met zijn wanddikte. | visueel | 2026-12-07 |
 | S07 | Een klein stuk uit plaat (kapje, eindplaat) wordt getekend en vermeld als plaatdeel met zijn dikte, nooit als schijf van een staaf. | visueel | 2026-12-07 |
+| S08 | Op het voorblad staat per stuk hoe het gemaakt wordt: zagen, laseren, laseren en plooien, of aankoop. Een buis, staaf of aankoopdeel staat er nooit als "geplooid stuk". | auto | 2026-12-07 |
+| S09 | Glas, hout, MDF, beton en kunststof staan niet in de laserlijst; ze krijgen hun eigen gewicht, met hun eigen soortelijk gewicht. | auto | 2026-12-07 |
+| S10 | Een plooideel wordt geplooid getekend met een plooitabel, nooit als platte strook. | visueel | 2026-12-07 |
 
 ## Samenstelling
 
@@ -75,12 +80,16 @@ Hoe een ronde loopt: [`LOOP.md`](LOOP.md).
 | A02 | Is er plaats op het samenstellingsblad, dan komt er een tweede aanzicht bij (bv. de voorkant van de balustrade); anders weglaten en het beeld centreren. Het perspectief is groot en duidelijk. | visueel | 2026-11-27 |
 | A03 | Samenstellingstekening: maten van de buitenste vakken buiten het aanzicht, de middelste mogen binnen; aanzichten niet te dicht op elkaar. | visueel | 2026-11-27 |
 | A04 | Poorten en deuren staan op technische tekeningen dicht (de open stand is voor de afbeelding). | visueel | 2026-12-03 |
+| A05 | Een deelsamenstelling geeft in de titelhoek haar eigen gewicht en afmetingen, niet die van het geheel. | auto | 2026-12-07 |
+| A06 | Op de samenstellingstekening staan de palen of kolommen gemeten vanaf één nulpunt op het grondplan, en de hoogtes als peilmaten vanaf de vloer op 0. | visueel | 2026-12-07 |
+| A07 | De samenstelling vermeldt de uitvoeringsklasse (EN 1090-2), de lasklasse (ISO 5817), de standaard keelnaad, de afwerking met kleur, het totaalgewicht en de te behandelen oppervlakte. | auto | 2026-12-07 |
 
 ## Trappen
 
 | Nr | Regel | Controle | Sinds |
 |---|---|---|---|
 | T01 | Een trap wordt bemaat volgens DIN 18065: treden genummerd langs de looplijn, optrede en aantrede als maatketting, hellingshoek, tredebreedte, staplengte 2 × optrede + aantrede, vloer- en bordeslijnen, spijlafstand en verdiepingshoogte. | auto | 2026-12-07 |
+| T02 | Alle optredes van een trap zijn even hoog, ook de eerste (op 5 mm na); de optredeketting loopt van de vloer tot de aankomst. | visueel | 2026-12-07 |
 
 ## Bronnen
 
@@ -88,4 +97,5 @@ Hoe een ronde loopt: [`LOOP.md`](LOOP.md).
 - Review 3 december 2026 (stuklijsten in de hoeken, groter tekenen, titelhoek, gaten aan hun kant, perspectief, vloerniveau, poort en deur dicht, zaaghoeken, ` × `, verwijslijnen op 15°, sleutelbeeld).
 - Review 7 december 2026, ronde 3 en 4 (tabellen tegen de kader, identieke stukken, complement van de zaaghoek, streep-punt-assen, zwarte buitenranden, profielen uniform, titelhoek samenstelling, trap volgens DIN 18065).
 - Review 7 december 2026, na de proefronde van de nakijker (aankoopdelen, gewicht per positie, sectie overal gelijk, kleine plaatdelen, maatteksten vrij).
+- Review 7 december 2026, ronde 6 (route per stuk, niet-metaal, gaten, plooidelen, optredes, deelsamenstellingen, peilmaten en uitvoeringsgegevens naar de tekening van Tecno Art).
 - Conventies van oktober 2026 (maatstijl, kettingmaten, doorsnedes, gatenpatronen volgens ISO 129-1).
