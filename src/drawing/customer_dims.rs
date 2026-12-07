@@ -31,7 +31,7 @@ pub struct CustomerDim {
     /// Decimals on the value; none: to a tenth, as the other sizes.
     pub decimals: Option<u32>,
     /// A symbol before the value (`R`, `Ø`).
-    pub prefix: String,
+    pub prefix: Option<String>,
 }
 
 /// The six sides of the three views that hold dimension rows.
@@ -99,7 +99,7 @@ fn value_text(d: &CustomerDim, v: f64) -> String {
         Some(0) => format!("{}", v.round() as i64),
         Some(k) => format!("{:.*}", k as usize, v).replace('.', ","),
     };
-    format!("{}{}", d.prefix, n)
+    format!("{}{}", d.prefix.as_deref().unwrap_or(""), n)
 }
 
 /// The view a dimension goes in: the one that shows its direction at
@@ -303,7 +303,7 @@ mod tests {
             [0.0, 0.0, 1.0],
             vec![12.345],
         );
-        d.prefix = "Ø".into();
+        d.prefix = Some("Ø".into());
         d.decimals = Some(1);
         assert_eq!(value_text(&d, 12.345), "Ø12,3");
         d.decimals = Some(0);

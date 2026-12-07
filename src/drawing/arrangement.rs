@@ -357,14 +357,24 @@ pub fn sheet(
     let levels_left = leveled.contains(&0);
     let levels_right = n_bays > 1 && leveled.contains(&(n_bays - 1));
     let nl = if levels_left { 1.0 } else { 0.0 };
+    // A product size's end value that does not fit goes beyond its end too.
+    let custom_w = custom
+        .iter()
+        .flat_map(|p| p.texts.iter())
+        .map(|t| font::width(t, dims::H) + dims::ARROW_L + 3.0)
+        .fold(0.0, f64::max);
     let (left_of, below_top, below_left, right) = if custom_on {
         let n = |side| cd::rows(&custom, side);
         let lr = n(Side::LeftRight);
         (
-            n(Side::FrontLeft).max(n(Side::TopLeft)) * ROW + 4.0,
+            n(Side::FrontLeft).max(n(Side::TopLeft)) * ROW + 4.0 + custom_w,
             n(Side::TopDown) * ROW + 4.0,
             n(Side::LeftDown) * ROW + 4.0,
-            if lr > 0.0 { lr * ROW + 4.0 } else { 0.0 },
+            if lr > 0.0 {
+                lr * ROW + 4.0 + custom_w
+            } else {
+                0.0
+            },
         )
     } else {
         (
@@ -401,12 +411,6 @@ pub fn sheet(
             .map(|r| end_w(r, first))
             .fold(0.0, f64::max)
     };
-    // A product size's end value that does not fit goes beyond its end too.
-    let custom_w = custom
-        .iter()
-        .flat_map(|p| p.texts.iter())
-        .map(|t| font::width(t, dims::H) + dims::ARROW_L + 3.0)
-        .fold(0.0, f64::max);
     let gap_h = GAP.max(reach(1, true)).max(reach(0, false)).max(custom_w)
         + if levels_right { ROW + 4.0 } else { 0.0 };
     // A bay's first level, from the floor, is often too short for its
@@ -534,12 +538,19 @@ pub fn sheet(
                 [bx[0], bx[3]],
                 [bx[2], bx[3]],
             ];
-            let level = corners
+            // Clear of the view for a size along a paper axis, clear of its
+            // own points for a slanted one, and never behind a point.
+            let dot = |q: &P2| q[0] * v[0] + q[1] * v[1];
+            let own = pieces
                 .iter()
-                .map(|q| q[0] * v[0] + q[1] * v[1])
-                .fold(f64::MIN, f64::max)
-                + p.row as f64 * ROW
-                + 2.0;
+                .flat_map(|(a, b, _)| [dot(a), dot(b)])
+                .fold(f64::MIN, f64::max);
+            let base = if v == p.side.out() {
+                corners.iter().map(dot).fold(own, f64::max)
+            } else {
+                own
+            };
+            let level = base + p.row as f64 * ROW + 2.0;
             chain(&mut c, &pieces, v, level);
             let a = p.along;
             let axis = if a[0].abs() > 0.999 || a[1].abs() > 0.999 {
