@@ -518,7 +518,19 @@ fn bar_basis(solid: &Solid, ax: P3, prefer: P3) -> Basis {
             })
             .unwrap_or_else(|| crate::step::writer::any_perp(ax));
     }
-    let prefer = unit(prefer);
+    let mut prefer = unit(prefer);
+    if let Some((a, b)) = super::bar::section_axes(solid, ax) {
+        let snap = if dot(a, prefer).abs() >= dot(b, prefer).abs() {
+            a
+        } else {
+            b
+        };
+        prefer = if dot(snap, prefer) < 0.0 {
+            mul(snap, -1.0)
+        } else {
+            snap
+        };
+    }
     let mitres = super::bar::mitre_views(solid, ax);
     let mut d = mitres
         .iter()
@@ -2420,10 +2432,11 @@ pub fn sheet(
         approved_date: meta.approved_date.clone(),
         scale: text::scale(s),
         material: info.material.to_string(),
-        thickness: match a.wall {
-            Some((w, _)) => format!("{} mm", text::mm(w)),
-            None if info.thickness > 0.0 => format!("{} mm", text::mm(info.thickness)),
-            None => String::new(),
+        thickness: match (a.wall, bar.and_then(|_| super::bar::web(solid))) {
+            (Some((w, _)), _) => format!("{} mm", text::mm(w)),
+            (None, _) if info.thickness > 0.0 => format!("{} mm", text::mm(info.thickness)),
+            (None, Some(w)) => format!("{} mm", text::mm(w)),
+            (None, None) => String::new(),
         },
         weight: info.weight.map(super::lists::kg).unwrap_or_default(),
         extents: match bar {

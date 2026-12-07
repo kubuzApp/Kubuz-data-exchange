@@ -193,6 +193,8 @@ pub struct Key {
     pub w: f64,
     pub h: f64,
     pub part: Vec<Vec<[f64; 2]>>,
+    /// Where the part stands in the key, for a part too small to see.
+    pub at: [f64; 2],
 }
 
 impl Remarks {
@@ -306,11 +308,38 @@ impl Remarks {
         ));
         c.width(0.3);
         c.stroke_gray(0.0);
+        let mut bb = [
+            f64::INFINITY,
+            f64::INFINITY,
+            f64::NEG_INFINITY,
+            f64::NEG_INFINITY,
+        ];
         for pl in &key.part {
             let pts: Vec<[f64; 2]> = pl.iter().map(|q| [o[0] + q[0], o[1] + q[1]]).collect();
+            for q in &pts {
+                bb = [
+                    bb[0].min(q[0]),
+                    bb[1].min(q[1]),
+                    bb[2].max(q[0]),
+                    bb[3].max(q[1]),
+                ];
+            }
             if pts.len() >= 2 {
                 c.polyline(&pts, false);
             }
+        }
+        // A part too small to see at the key's scale (a cap, an end
+        // plate) gets a black ring round where it is.
+        if bb[0] > bb[2] || (bb[2] - bb[0]).hypot(bb[3] - bb[1]) < 2.5 {
+            c.width(0.35);
+            let m = [o[0] + key.at[0], o[1] + key.at[1]];
+            let ring: Vec<[f64; 2]> = (0..=16)
+                .map(|k| {
+                    let a = std::f64::consts::TAU * k as f64 / 16.0;
+                    [m[0] + 1.6 * a.cos(), m[1] + 1.6 * a.sin()]
+                })
+                .collect();
+            c.polyline(&ring, false);
         }
         c.width(0.25);
     }

@@ -401,9 +401,26 @@ from the floor or landing over every tread's top to the landing it
 arrives on (`191,5 | 8 × 176,47 (=1411,8)`), the going chain from nosing
 to nosing, the pitch stands where the nosing line meets the floor, the
 tread width across the first tread, and the floor and every landing are a
-phantom line (ISO 128-2 05.1) across the elevations. The remarks say each
+dashed line across the elevations. A flight with no floor or landing found
+above its last tread arrives one rise higher, and its remark says so. The
+storey height (floor to the floor the last flight arrives on) stands beside
+the rise chains and in the remarks. The remarks say each
 flight in words: treads, rise, going, pitch, the step length 2 × rise +
 going and the tread size.
+
+**Bought parts and weights** (0.22.0): a view part with `"bought": true`
+(a grating, a stock tread) is ordered, not made. It keeps its row in the
+parts list, with `Aankoop` in the material column and its size as ordered,
+longest side first, but it gets no sheet, no line in the laser list and
+no DXF; the cover counts it apart as a bought part. A part's `weight` (kg
+per piece) in the view wins over the drawings' own. A bar, tube or section
+is weighed from its shape: the area of its section times the distance
+between its end cuts, times the density of its material, as a saw list's
+kg per metre does (the bores of its holes stay in). Its sheet gives the
+wall in the thickness field, and the section name measures along the
+same two directions the views look along (an angle reads `40 × 40 × 4`).
+A part too small to see in the key picture (a cap, an end plate) gets a
+black ring where it is. A hole's leader leaves at a multiple of 15°.
 
 Besides the file the export describes every sheet (`sheets`): its kind
 (`flat` or `folded`), paper, scale, where the blank sits, material, every

@@ -349,11 +349,7 @@ pub fn layout_clear(f: &Features, s: f64, lang: text::Lang, clear: [f64; 2]) -> 
                             continue;
                         }
                     }
-                    let from = if u[0] >= 0.0 {
-                        [at[0] - 0.8, at[1] + H / 2.0]
-                    } else {
-                        [at[0] + tw + 0.8, at[1] + H / 2.0]
-                    };
+                    let from = end;
                     placed = Some((at, from, anchor, centre));
                     break 'search;
                 }

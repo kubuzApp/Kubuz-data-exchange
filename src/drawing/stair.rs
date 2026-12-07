@@ -321,11 +321,13 @@ pub fn draw(
         zs.push(f.top(i));
         pts.push(side(f.nose(i)));
     }
-    if let Some(a) = f.arrival {
-        let p = f.along(f.nose(last), f.going);
-        zs.push(a);
-        pts.push(side([p[0], p[1], a]));
-    }
+    // Without a floor or landing found above the last tread, the flight
+    // arrives one rise higher (DIN 18065: one rise more than treads); the
+    // note says so.
+    let a = f.arrival.unwrap_or(f.top(last) + f.rise);
+    let p = f.along(f.nose(last), f.going);
+    zs.push(a);
+    pts.push(side([p[0], p[1], a]));
     let rise = pieces(&zs, &pts, "rise", 2, view, &mut out);
     chain(c, &rise, place.rise.0, place.rise.1);
     // The going chain, nosing to nosing, from under the treads.
@@ -489,7 +491,15 @@ pub fn note(f: &Flight, first_no: usize, lang: text::Lang) -> String {
         lang.t("stair_tread"),
         text::mm(f.width),
         text::mm(f.depth),
-    )
+    ) + &if f.arrival.is_none() {
+        format!(
+            "; {}",
+            lang.t("stair_arrival_assumed")
+                .replace("{}", &(first_no + f.treads.len() - 1).to_string())
+        )
+    } else {
+        String::new()
+    }
 }
 
 #[cfg(test)]

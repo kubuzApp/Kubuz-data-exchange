@@ -999,11 +999,7 @@ pub fn layout(f: &Features, blank_bends: &[BendLine], s: f64, lang: Lang) -> Lay
                     if !leader_clear(tip, end, strict) {
                         continue;
                     }
-                    let from = if u[0] >= 0.0 {
-                        [at[0] - 0.8, at[1] + H / 2.0]
-                    } else {
-                        [at[0] + tw + 0.8, at[1] + H / 2.0]
-                    };
+                    let from = end;
                     placed = Some((at, from));
                     break 'leader;
                 }
@@ -1035,7 +1031,23 @@ pub fn layout(f: &Features, blank_bends: &[BendLine], s: f64, lang: Lang) -> Lay
                     {
                         continue;
                     }
-                    for elbow in [None, Some([w + 2.0, from[1]])] {
+                    // Level from the text, then to the feature at a
+                    // multiple of 15° (the straight line only when it
+                    // already is one).
+                    let dy = (from[1] - pc[1]).abs();
+                    let straight = (from[1] - pc[1]).atan2(from[0] - pc[0]).to_degrees().abs();
+                    let on_15 = |a: f64| (a - 15.0 * (a / 15.0).round()).abs() < 0.5;
+                    let mut elbows: Vec<Option<P2>> = Vec::new();
+                    if on_15(straight) {
+                        elbows.push(None);
+                    }
+                    for deg in [45.0_f64, 60.0, 30.0, 75.0, 15.0, 90.0] {
+                        let x = pc[0] + dy / deg.to_radians().tan();
+                        if x >= pc[0] - 1e-9 && x <= from[0] - 1.0 {
+                            elbows.push(Some([x, from[1]]));
+                        }
+                    }
+                    for elbow in elbows {
                         let start = elbow.unwrap_or(from);
                         let d = dist(start, pc).max(1e-9);
                         let tip = [

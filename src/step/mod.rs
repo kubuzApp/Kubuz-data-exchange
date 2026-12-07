@@ -83,6 +83,8 @@ pub fn write_step(view: &View, name: &str) -> Result<String, String> {
                 texture: None,
                 formed: None,
                 neutral: false,
+                bought: false,
+                weight: None,
             })
             .collect()
     } else {

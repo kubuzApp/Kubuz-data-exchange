@@ -528,15 +528,20 @@ pub(crate) fn weight(
     material: &str,
     meta: &Meta,
 ) -> Option<f64> {
-    let density = match meta.densities.get(material) {
-        Some(d) => *d,
-        None => density(material)?,
-    };
+    let density = density_of(material, meta)?;
     if t <= 0.0 {
         return None;
     }
     let _ = blank;
     Some(net_area(f) * 1e-6 * t * 1e-3 * density)
+}
+
+/// The material's density in kg/m³: the meta's, else the one its name says.
+pub(crate) fn density_of(material: &str, meta: &Meta) -> Option<f64> {
+    match meta.densities.get(material) {
+        Some(d) => Some(*d),
+        None => density(material),
+    }
 }
 
 /// The blank's area less its holes, mm².

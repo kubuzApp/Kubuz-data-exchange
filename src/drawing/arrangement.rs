@@ -437,8 +437,22 @@ pub fn sheet(
     if !flights.is_empty() {
         notes.push(lang.t("stair_note").into());
     }
+    // The storey height, floor to the floor the last flight arrives on,
+    // one row between the rise chains and the overall height.
+    let storey = flights
+        .iter()
+        .map(|f| f.arrival.unwrap_or(f.top(f.treads.len() - 1) + f.rise))
+        .fold(f64::NEG_INFINITY, f64::max);
+    let ns = if flights.is_empty() { 0.0 } else { 1.0 };
     for (f, k) in flights.iter().zip(&first_no) {
         notes.push(stair::note(f, *k, lang));
+    }
+    if ns > 0.0 {
+        notes.push(format!(
+            "{} {}",
+            lang.t("stair_storey"),
+            text::mm(storey - plan.ext[2])
+        ));
     }
     let note_refs: Vec<&str> = notes.iter().map(String::as_str).collect();
     let (mut c, area) = lists::begin(paper, lang, &note_refs);
@@ -514,7 +528,7 @@ pub fn sheet(
         )
     } else {
         (
-            (nz + nl + rise_fl + 1.0) * ROW + 4.0,
+            (nz + nl + rise_fl + ns + 1.0) * ROW + 4.0,
             (1.0 + going_l) * ROW + 4.0,
             (ny + going_l + 1.0) * ROW + 4.0,
             rise_lr * ROW + if rise_lr > 0.0 { 2.0 } else { 0.0 },
@@ -742,8 +756,28 @@ pub fn sheet(
             fp(ext[0], ext[2]),
             fp(ext[0], ext[5]),
             [-1.0, 0.0],
-            -(fx0 - (nz + nl + rise_fl + 1.0) * ROW - 2.0),
+            -(fx0 - (nz + nl + rise_fl + ns + 1.0) * ROW - 2.0),
         ));
+        if ns > 0.0 {
+            let t = text::mm(storey - ext[2]);
+            chain(
+                &mut c,
+                &[(fp(ext[0], ext[2]), fp(ext[0], storey), t.clone())],
+                [-1.0, 0.0],
+                -(fx0 - (nz + nl + rise_fl + 1.0) * ROW - 2.0),
+            );
+            dimensions.push(DimReport {
+                kind: "storey".into(),
+                axis: "z".into(),
+                view: "front".into(),
+                text: t,
+                value: storey - ext[2],
+                pos: None,
+                count: None,
+                pitch: None,
+                first: None,
+            });
+        }
         // The runs, one row each, inside the overall dimension.
         let (mut kx, mut ky, mut kz) = (0.0, 0.0, 0.0);
         for r in &plan.runs {
@@ -888,10 +922,9 @@ pub fn sheet(
     }
 
     // The stairs: the floor and every landing a flight arrives on as a
-    // phantom line across the elevations (ISO 128-2 05.1), then each
-    // flight's chains.
+    // dashed line across the elevations, then each flight's chains.
     if !flights.is_empty() {
-        let mut floors = vec![ext[2]];
+        let mut floors = vec![ext[2], storey];
         for f in flights {
             for z in [f.start, f.arrival].into_iter().flatten() {
                 if !floors.iter().any(|x| (x - z).abs() < 1.0) {
@@ -900,7 +933,7 @@ pub fn sheet(
             }
         }
         c.save();
-        c.dash(&[8.0, 1.0, 0.5, 1.0, 0.5, 1.0], 0.0);
+        c.dash(&[4.0, 1.5], 0.0);
         for z in &floors {
             c.line(fp(ext[0], *z), [fx1 + 3.0, fp(0.0, *z)[1]]);
             c.line([fx0 - 3.0, fp(0.0, *z)[1]], fp(ext[0], *z));

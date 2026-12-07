@@ -243,6 +243,8 @@ pub fn write_drawings(view: &View, meta: &Meta) -> Result<DrawingsExport, String
         tag: Option<crate::view::Arrangement>,
         formed: Option<crate::view::Formed>,
         neutral: bool,
+        bought: bool,
+        weight: Option<f64>,
     }
     let parts: Vec<PartRef> = if view.parts.is_empty() {
         view.solids
@@ -262,6 +264,8 @@ pub fn write_drawings(view: &View, meta: &Meta) -> Result<DrawingsExport, String
                 tag: None,
                 formed: None,
                 neutral: false,
+                bought: false,
+                weight: None,
             })
             .collect()
     } else {
@@ -304,6 +308,8 @@ pub fn write_drawings(view: &View, meta: &Meta) -> Result<DrawingsExport, String
                 tag: p.arrangement,
                 formed: p.formed.clone(),
                 neutral: p.neutral,
+                bought: p.bought,
+                weight: p.weight,
             });
         }
         v
@@ -336,6 +342,9 @@ pub fn write_drawings(view: &View, meta: &Meta) -> Result<DrawingsExport, String
         material: String,
         thickness: f64,
         placed: Vec<Placed>,
+        bought: bool,
+        /// kg per piece the view gives.
+        weight: Option<f64>,
     }
     /// One part of a group: its placement and layout tag, the part as
     /// made when the view gives it (solid index and pose), and whether
@@ -399,6 +408,7 @@ pub fn write_drawings(view: &View, meta: &Meta) -> Result<DrawingsExport, String
                 && (g.key.1 - p.scale).abs() < 1e-9
                 && g.material == p.material
                 && (g.thickness - p.thickness).abs() < 1e-9
+                && g.bought == p.bought
         };
         let same = groups
             .iter()
@@ -430,6 +440,24 @@ pub fn write_drawings(view: &View, meta: &Meta) -> Result<DrawingsExport, String
             continue;
         }
         let solid = &view.solids[si];
+        if p.bought {
+            groups.push(Group {
+                part_ids: vec![p.id],
+                name: p.name,
+                assembly,
+                blank: None,
+                solid: si,
+                mirror: false,
+                scale: 1.0,
+                key: (p.mirror, p.scale),
+                material: p.material,
+                thickness: p.thickness,
+                placed: vec![placed],
+                bought: true,
+                weight: p.weight,
+            });
+            continue;
+        }
         if solid.mesh.is_none() && folded::is_folded(solid) {
             if !meta.is_approval() && (p.mirror || (p.scale - 1.0).abs() > 1e-9) {
                 skipped.push(Skipped {
@@ -457,6 +485,8 @@ pub fn write_drawings(view: &View, meta: &Meta) -> Result<DrawingsExport, String
                 material: p.material,
                 thickness: p.thickness,
                 placed: vec![placed],
+                bought: false,
+                weight: p.weight,
             });
             continue;
         }
@@ -474,6 +504,8 @@ pub fn write_drawings(view: &View, meta: &Meta) -> Result<DrawingsExport, String
                     material: p.material,
                     thickness: p.thickness,
                     placed: vec![placed],
+                    bought: false,
+                    weight: p.weight,
                 });
             }
             // The approval drawing shows the part as its solid: the
@@ -491,6 +523,8 @@ pub fn write_drawings(view: &View, meta: &Meta) -> Result<DrawingsExport, String
                     material: p.material,
                     thickness: p.thickness,
                     placed: vec![placed],
+                    bought: false,
+                    weight: p.weight,
                 });
             }
             Err(message) => skipped.push(Skipped {
@@ -539,6 +573,7 @@ pub fn write_drawings(view: &View, meta: &Meta) -> Result<DrawingsExport, String
     // from a folded view; within that by material, thickness and the
     // bend tool, then as the view lists them.
     let route_of = |g: &Group| match &g.blank {
+        None if g.bought => lists::Route::Bought,
         None => lists::Route::Folded,
         Some(b) if b.bends.is_empty() => lists::Route::Laser,
         Some(_) => lists::Route::LaserBend,
@@ -578,6 +613,7 @@ pub fn write_drawings(view: &View, meta: &Meta) -> Result<DrawingsExport, String
                 && h.material == g.material
                 && (h.thickness - g.thickness).abs() < 1e-9
                 && h.blank.is_some() == g.blank.is_some()
+                && h.bought == g.bought
                 && route_of(h) == route_of(g)
                 && matcher.fit(h.solid, g.solid).is_some()
         });
@@ -652,6 +688,15 @@ pub fn write_drawings(view: &View, meta: &Meta) -> Result<DrawingsExport, String
                     length: (x.b[0] - x.a[0]).hypot(x.b[1] - x.a[1]),
                 })
                 .collect();
+        } else if g.bought {
+            row.folded = Some(order_size(&view.solids[g.solid]));
+        } else if let Some(ax) = bar::axis(&view.solids[g.solid]) {
+            row.weight = bar::volume(&view.solids[g.solid], ax)
+                .zip(flat::density_of(&g.material, meta))
+                .map(|(v, d)| v * 1e-9 * d);
+        }
+        if g.weight.is_some() {
+            row.weight = g.weight;
         }
         rows.push(row);
     }
@@ -878,7 +923,9 @@ pub fn write_drawings(view: &View, meta: &Meta) -> Result<DrawingsExport, String
     let laser_page = arrangement_page + arrangement_pages;
     let bend_page = laser_page + laser_pages;
     let first_sheet = bend_page + bend_pages;
-    let pages = first_sheet + classes.len();
+    // Bought parts come last and get no sheet.
+    let drawn = classes.iter().filter(|c| !groups[c[0]].bought).count();
+    let pages = first_sheet + drawn;
     for (k, row) in rows.iter_mut().enumerate() {
         row.page = first_sheet + row_class[k];
     }
@@ -934,12 +981,20 @@ pub fn write_drawings(view: &View, meta: &Meta) -> Result<DrawingsExport, String
             let part = assembly::scene(&sub)
                 .and_then(|(sc, _, _)| sc.render(iso::Dir::Iso))
                 .map(|one| {
-                    one.polylines
+                    let b = one.bbox;
+                    let lines = one
+                        .polylines
                         .iter()
                         .map(|pl| flat::thin(pl.iter().map(|q| local(*q)).collect()))
-                        .collect::<Vec<_>>()
+                        .collect::<Vec<_>>();
+                    (lines, local([(b[0] + b[2]) / 2.0, (b[1] + b[3]) / 2.0]))
                 });
-            keys.push(part.map(|part| sheet::Key { w: kw, h: kh, part }));
+            keys.push(part.map(|(part, at)| sheet::Key {
+                w: kw,
+                h: kh,
+                part,
+                at,
+            }));
         }
     }
     // The sheets first: they know their folded sizes.
@@ -947,6 +1002,9 @@ pub fn write_drawings(view: &View, meta: &Meta) -> Result<DrawingsExport, String
     for (k, members) in classes.iter().enumerate() {
         let gi = members[0];
         let g = &groups[gi];
+        if g.bought {
+            continue;
+        }
         let info = flat::SheetInfo {
             index: pos_of[gi],
             total: classes.len(),
@@ -974,6 +1032,10 @@ pub fn write_drawings(view: &View, meta: &Meta) -> Result<DrawingsExport, String
         report.area = merged[k].area;
         report.holes = merged[k].holes;
         if merged[k].folded.is_none() {
+            // A bar reads length, width, thickness: longest first.
+            if let (Some(sz), Some(_)) = (report.size.as_mut(), bar::axis(&view.solids[g.solid])) {
+                sz.sort_by(|a, b| b.total_cmp(a));
+            }
             merged[k].folded = report.size;
             for (r, row) in rows.iter_mut().enumerate() {
                 if row_class[r] == k {
@@ -1334,3 +1396,23 @@ mod tests_exploded;
 mod tests_revolved;
 #[cfg(test)]
 mod tests_stair;
+
+/// A bought part's size as it is ordered: its box in its own frame,
+/// longest side first.
+fn order_size(solid: &crate::view::Solid) -> [f64; 3] {
+    let mut e = [0, 1, 2].map(|i| {
+        let (lo, hi) = solid
+            .vertices
+            .iter()
+            .fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), p| {
+                (lo.min(p[i]), hi.max(p[i]))
+            });
+        if hi >= lo {
+            hi - lo
+        } else {
+            0.0
+        }
+    });
+    e.sort_by(|a, b| b.total_cmp(a));
+    e
+}

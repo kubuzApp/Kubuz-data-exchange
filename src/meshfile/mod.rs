@@ -224,6 +224,8 @@ impl ScenePart {
             texture: None,
             formed: None,
             neutral: false,
+            bought: false,
+            weight: None,
         };
         p.pose() == Pose::Rotation
     }
@@ -376,6 +378,8 @@ impl Scene {
                     texture: None,
                     formed: None,
                     neutral: false,
+                    bought: false,
+                    weight: None,
                 })
                 .collect();
             &implicit

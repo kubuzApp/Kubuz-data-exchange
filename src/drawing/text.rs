@@ -296,6 +296,24 @@ const LABELS: &[(&str, [&str; 3])] = &[
     ("route", ["Route", "Route", "Gamme"]),
     ("folded_part", ["geplooid stuk", "folded part", "pièce pliée"]),
     (
+        "stair_arrival_assumed",
+        [
+            "aankomst aangenomen één optrede boven trede {}",
+            "arrival taken one rise above tread {}",
+            "arrivée prise une hauteur de marche au-dessus de la marche {}",
+        ],
+    ),
+    (
+        "stair_storey",
+        [
+            "Verdiepingshoogte (vloer tot aankomst):",
+            "Floor-to-floor height (floor to arrival):",
+            "Hauteur d'étage (sol à l'arrivée) :",
+        ],
+    ),
+    ("route_bought", ["Aankoop", "Bought", "Achat"]),
+    ("bought_parts", ["Aankoopdelen", "Bought parts", "Pièces achetées"]),
+    (
         "order_note",
         [
             "Stuktekeningen in productievolgorde: eerst enkel laser, dan laser en plooien; daarbinnen per materiaal en dikte.",

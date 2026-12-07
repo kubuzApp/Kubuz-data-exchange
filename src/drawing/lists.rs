@@ -18,6 +18,8 @@ pub enum Route {
     LaserBend,
     /// Drawn from a folded view: no flat pattern to cut.
     Folded,
+    /// Ordered as it is: no sheet, no blank.
+    Bought,
 }
 
 impl Route {
@@ -26,6 +28,7 @@ impl Route {
             Route::Laser => "laser",
             Route::LaserBend => "laser+bend",
             Route::Folded => "folded",
+            Route::Bought => "bought",
         }
     }
 }
@@ -462,8 +465,12 @@ pub fn bom_table(rows: &[Row], lang: Lang) -> Table {
                 r.pos.to_string(),
                 q.to_string(),
                 name,
-                r.material.clone(),
-                if r.thickness > 0.0 {
+                if r.route == Route::Bought {
+                    lang.t("route_bought").to_string()
+                } else {
+                    r.material.clone()
+                },
+                if r.thickness > 0.0 && r.route != Route::Bought {
                     text::mm(r.thickness)
                 } else {
                     String::new()
@@ -472,7 +479,7 @@ pub fn bom_table(rows: &[Row], lang: Lang) -> Table {
                 r.folded.map(lwh).unwrap_or_default(),
                 r.weight.map(kg).unwrap_or_default(),
             ],
-            link: Some(r.page),
+            link: (r.route != Route::Bought).then_some(r.page),
         });
     }
     trows.push(TRow {
@@ -576,7 +583,7 @@ pub fn laser_table(rows: &[Row], lang: Lang) -> Table {
                     r.weight.map(kg).unwrap_or_default(),
                     r.weight.map(|w| kg(w * q as f64)).unwrap_or_default(),
                 ],
-                link: Some(r.page),
+                link: (r.route != Route::Bought).then_some(r.page),
             });
         }
         trows.push(TRow {
@@ -702,7 +709,7 @@ pub fn bend_table(rows: &[Row], lang: Lang) -> Table {
                         text::mm(b.allowance),
                         text::mm(b.length),
                     ],
-                    link: Some(r.page),
+                    link: (r.route != Route::Bought).then_some(r.page),
                 });
             }
             count += mine.len() * r.quantity();
@@ -786,9 +793,15 @@ pub fn cover(doc: &mut Doc, page: usize, pages: usize, meta: &Meta, lang: Lang, 
     let mut mats: Vec<(String, f64, usize, f64, bool)> = Vec::new();
     for r in info.rows {
         let q = r.quantity();
+        let bought = r.route == Route::Bought;
+        let (material, thickness) = if bought {
+            (String::new(), -1.0)
+        } else {
+            (r.material.clone(), r.thickness)
+        };
         match mats
             .iter_mut()
-            .find(|m| m.0 == r.material && (m.1 - r.thickness).abs() < 1e-9)
+            .find(|m| m.0 == material && (m.1 - thickness).abs() < 1e-9)
         {
             Some(m) => {
                 m.2 += q;
@@ -798,8 +811,8 @@ pub fn cover(doc: &mut Doc, page: usize, pages: usize, meta: &Meta, lang: Lang, 
                 }
             }
             None => mats.push((
-                r.material.clone(),
-                r.thickness,
+                material,
+                thickness,
                 q,
                 r.weight.unwrap_or(0.0) * q as f64,
                 r.weight.is_some(),
@@ -811,7 +824,12 @@ pub fn cover(doc: &mut Doc, page: usize, pages: usize, meta: &Meta, lang: Lang, 
         if m.4 {
             v.push_str(&format!(" · {} kg", kg(m.3)));
         }
-        totals.push((material_line(&m.0, m.1, lang), v));
+        let line = if m.1 < 0.0 {
+            lang.t("bought_parts").to_string()
+        } else {
+            material_line(&m.0, m.1, lang)
+        };
+        totals.push((line, v));
     }
     for (k, v) in &totals {
         let (t, h) = sheet::shrink_to(k, TEXT_H, 43.0);
@@ -857,14 +875,19 @@ pub fn cover(doc: &mut Doc, page: usize, pages: usize, meta: &Meta, lang: Lang, 
                 kind: Kind::Normal,
                 cells: vec![
                     name,
-                    format!("{}", r.page + 1),
+                    if r.route == Route::Bought {
+                        "-".to_string()
+                    } else {
+                        format!("{}", r.page + 1)
+                    },
                     match r.route {
                         Route::Laser => lang.t("route_laser").to_string(),
                         Route::LaserBend => lang.t("route_bend").to_string(),
                         Route::Folded => lang.t("folded_part").to_string(),
+                        Route::Bought => lang.t("route_bought").to_string(),
                     },
                 ],
-                link: Some(r.page),
+                link: (r.route != Route::Bought).then_some(r.page),
             });
         }
     }

@@ -180,11 +180,9 @@ pub fn section_name(solid: &Solid, ax: P3, wall: Option<f64>, lang: super::text:
             format!("{} ⌀{}", lang.t("bar_round"), mm(2.0 * r))
         };
     }
-    // The section's two main directions: the first face's normal and the
-    // one square to it and the bar.
-    let big = normals[0];
-    let side = unit(cross(ax, big));
+    let (big, side) = section_axes(solid, ax).unwrap_or((normals[0], unit(cross(ax, normals[0]))));
     let (a, b) = (extent(solid, big), extent(solid, side));
+    let t = web(solid);
     let (hi, lo) = if a >= b { (a, b) } else { (b, a) };
     let tapered = normals.iter().any(|n| {
         let c = dot(*n, big).abs();
@@ -195,14 +193,129 @@ pub fn section_name(solid: &Solid, ax: P3, wall: Option<f64>, lang: super::text:
         (_, false, Some(t)) => format!("{} {} × {} × {}", lang.t("bar_box"), mm(hi), mm(lo), mm(t)),
         (4, true, _) if sq => format!("{} {}", lang.t("bar_square"), mm(hi)),
         (4, true, _) => format!("{} {} × {}", lang.t("bar_flat"), mm(hi), mm(lo)),
-        (6, true, _) => format!("{} {} × {}", lang.t("bar_angle"), mm(hi), mm(lo)),
         (8, true, _) if tapered => format!("UPN {}", mm(hi)),
-        (8, true, _) => format!("{} {} × {}", lang.t("bar_channel"), mm(hi), mm(lo)),
+        (n, true, _) => {
+            let kind = match n {
+                6 => "bar_angle",
+                8 => "bar_channel",
+                _ => "bar_section",
+            };
+            match t {
+                Some(t) => format!("{} {} × {} × {}", lang.t(kind), mm(hi), mm(lo), mm(t)),
+                None => format!("{} {} × {}", lang.t(kind), mm(hi), mm(lo)),
+            }
+        }
         _ => format!("{} {} × {}", lang.t("bar_section"), mm(hi), mm(lo)),
     }
+}
+
+/// The two directions across the bar the section is measured along: of
+/// the outer skins' normals, the one whose box round the section is the
+/// smallest, and the direction square to it. The sheet's views look along
+/// the same ones.
+pub fn section_axes(solid: &Solid, ax: P3) -> Option<(P3, P3)> {
+    (0..solid.faces.len())
+        .filter(|&i| solid.faces[i].role == "outerSkin")
+        .filter_map(|i| plane_normal(solid, i))
+        .map(|n| (n, unit(cross(ax, n))))
+        .min_by(|x, y| {
+            let area = |(a, b): &(P3, P3)| extent(solid, *a) * extent(solid, *b);
+            area(x).total_cmp(&area(y))
+        })
+}
+
+/// The wall of an open section: the least distance between two outer
+/// skins that face away from each other.
+pub fn web(solid: &Solid) -> Option<f64> {
+    let planes: Vec<(P3, f64)> = (0..solid.faces.len())
+        .filter(|&i| solid.faces[i].role == "outerSkin")
+        .filter_map(|i| {
+            let n = plane_normal(solid, i)?;
+            match solid.surfaces.get(solid.faces[i].surface)? {
+                Surface::Plane { origin, .. } => Some((n, dot(*origin, n))),
+                _ => None,
+            }
+        })
+        .collect();
+    let mut best: Option<f64> = None;
+    for (k, (na, da)) in planes.iter().enumerate() {
+        for (nb, db) in &planes[k + 1..] {
+            if dot(*na, *nb) < -0.9999 {
+                let gap = (da + db).abs();
+                if gap > 0.1 && best.is_none_or(|b| gap < b) {
+                    best = Some(gap);
+                }
+            }
+        }
+    }
+    best
 }
 
 /// The bar's length over its long points.
 pub fn length(solid: &Solid, ax: P3) -> f64 {
     extent(solid, ax)
+}
+
+/// The bar's volume in mm³, from its end cuts: a prism cut by planes holds
+/// the section's area times the distance between the cuts' centroids
+/// along the axis (the divergence of x·d over the closed skin). The skins
+/// add nothing; the bores of the holes are left in, as a saw list's
+/// kg per metre leaves them in.
+pub fn volume(solid: &Solid, ax: P3) -> Option<f64> {
+    let mut v = 0.0;
+    let mut ends = 0;
+    for fi in 0..solid.faces.len() {
+        if skin(&solid.faces[fi].role) {
+            continue;
+        }
+        let Some(n) = plane_normal(solid, fi) else {
+            continue;
+        };
+        let c = dot(n, ax);
+        if c.abs() < 0.01 {
+            continue;
+        }
+        let (area, centroid) = planar_area(solid, fi, n)?;
+        v += dot(centroid, ax) * c * area;
+        ends += 1;
+    }
+    (ends >= 2 && v > 0.0).then_some(v)
+}
+
+/// A planar face's area and centroid from its loops, holes taken out.
+fn planar_area(solid: &Solid, fi: usize, n: P3) -> Option<(f64, P3)> {
+    let mut total = 0.0;
+    let mut moment = [0.0; 3];
+    for lp in &solid.faces[fi].loops {
+        let mut pts: Vec<P3> = Vec::new();
+        for le in lp {
+            let mut s = super::project::sample_edge(solid, le.edge, 2.0).pts;
+            if !le.forward {
+                s.reverse();
+            }
+            pts.extend(s.into_iter().skip(usize::from(!pts.is_empty())));
+        }
+        if pts.len() < 3 {
+            continue;
+        }
+        let o = pts[0];
+        for k in 1..pts.len() - 1 {
+            let a = [pts[k][0] - o[0], pts[k][1] - o[1], pts[k][2] - o[2]];
+            let b = [
+                pts[k + 1][0] - o[0],
+                pts[k + 1][1] - o[1],
+                pts[k + 1][2] - o[2],
+            ];
+            let t = dot(cross(a, b), n) / 2.0;
+            total += t;
+            for i in 0..3 {
+                moment[i] += t * (o[i] + pts[k][i] + pts[k + 1][i]) / 3.0;
+            }
+        }
+    }
+    if total.abs() < 1e-9 {
+        return None;
+    }
+    let c = [moment[0] / total, moment[1] / total, moment[2] / total];
+    Some((total.abs(), c))
 }

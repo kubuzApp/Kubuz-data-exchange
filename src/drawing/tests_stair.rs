@@ -3,7 +3,8 @@ use serde_json::{json, Value};
 use super::{write_drawings, Meta};
 use crate::view::View;
 
-/// Five grating treads, each 275 further along x and 176 higher.
+/// Five grating treads, each 275 further along x and 176 higher; the
+/// floor they arrive on is one rise above the last.
 fn flight() -> View {
     let json = std::fs::read_to_string("fixtures/grating_flat.view.json").unwrap();
     let v: Value = serde_json::from_str(&json).unwrap();
@@ -33,7 +34,8 @@ fn a_flight_gets_its_rise_going_and_pitch() {
         .map(|d| (d.kind.clone(), d.text.clone()))
         .collect();
     let has = |k: &str, t: &str| dims.iter().any(|(a, b)| a == k && b == t);
-    assert!(has("rise", "4 × 176 (=704)"), "{dims:?}");
+    assert!(has("rise", "5 × 176 (=880)"), "{dims:?}");
+    assert!(has("storey", "910"), "{dims:?}");
     assert!(has("going", "4 × 275 (=1100)"), "{dims:?}");
     assert!(has("pitch", "32,6°"), "{dims:?}");
     assert!(has("tread-width", "994"), "{dims:?}");
@@ -77,4 +79,37 @@ fn sheets_are_no_bars_and_a_frame_has_tubes() {
         .collect();
     assert!(!tubes.is_empty());
     assert!(tubes.iter().all(|t| !t.is_empty()), "{tubes:?}");
+}
+
+#[test]
+fn a_bar_weighs_its_section_times_its_length() {
+    for s in solids("frame_cabinet") {
+        let Some(ax) = super::bar::axis(&s) else {
+            continue;
+        };
+        let v = super::bar::volume(&s, ax).expect("volume");
+        let l = super::bar::length(&s, ax);
+        let a = v / l;
+        eprintln!(
+            "{} {:.1} mm² over {:.1}",
+            super::bar::section_name(&s, ax, None, super::text::Lang::En),
+            a,
+            l
+        );
+        assert!(a > 50.0 && a < 5000.0, "section {a}");
+    }
+}
+
+#[test]
+fn a_bought_grating_gets_no_sheet_and_no_dxf() {
+    let mut v = flight();
+    for p in v.parts.iter_mut().take(4) {
+        p.bought = true;
+        p.weight = Some(21.5);
+    }
+    let out = write_drawings(&v, &Meta::default()).unwrap();
+    assert_eq!(out.sheets.len(), 1, "only the cut tread has a sheet");
+    let dxf = crate::dxf::write_dxf(&v).unwrap();
+    assert_eq!(dxf.files.len(), 1);
+    assert_eq!(dxf.files[0].part_ids, vec!["T4".to_string()]);
 }
