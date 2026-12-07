@@ -22,7 +22,7 @@ use crate::pdf::{Content, Doc};
 pub(crate) const SCALES: [f64; 19] = super::sheet::PART_SCALES;
 const SECTION_TITLE_H: f64 = 7.0;
 const TABLE_ROW: f64 = 5.0;
-const TABLE_COLS: [f64; 5] = [8.0, 14.0, 14.0, 12.0, 14.0];
+const TABLE_COLS: [f64; 6] = [8.0, 14.0, 14.0, 12.0, 14.0, 10.0];
 /// Between the flat pattern's box and a section's.
 const GAP: f64 = 6.0;
 
@@ -141,6 +141,9 @@ pub struct BendReport {
     /// The note written along the line, when it fit.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub note: Option<String>,
+    /// The stroke of the proposed bend sequence that makes it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub step: Option<usize>,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -207,6 +210,8 @@ pub struct SheetInfo<'a> {
     pub bom_page: Option<usize>,
     /// Where the part sits in the assembly, when the dossier has one.
     pub key: Option<&'a sheet::Key>,
+    /// The press brake the bend sequence is proposed for.
+    pub brake: &'a crate::bending::PressBrake,
 }
 
 /// One placed section.
@@ -272,6 +277,15 @@ fn notes(blank: &Blank, f: &Features, info: &SheetInfo, lang: Lang, sections: bo
     v.extend(mill_notes(blank, lang));
     if !blank.bends.is_empty() {
         v.push(lang.t("bend_note").to_string());
+        let plan = crate::bending::plan(blank, info.thickness, info.brake);
+        v.push(
+            lang.t(match plan.map(|p| p.status) {
+                Some(crate::bending::Status::Planned) => "bend_order_planned",
+                Some(crate::bending::Status::Blocked) => "bend_order_blocked",
+                _ => "bend_order_manual",
+            })
+            .to_string(),
+        );
     }
     if sections {
         v.push(lang.t("section_note").to_string());
@@ -733,6 +747,8 @@ pub fn sheet(
     let tw = table_w(blank.bends.len());
     let col_w: f64 = TABLE_COLS.iter().sum();
     let (_, rows) = table_grid(blank.bends.len());
+    let bend_plan = crate::bending::plan(blank, t, info.brake);
+    let step_of = |id: &str| bend_plan.as_ref().and_then(|pl| pl.step_of(id));
     let mut bend_reports = Vec::new();
     for (i, b) in blank.bends.iter().enumerate() {
         bend_reports.push(BendReport {
@@ -748,12 +764,20 @@ pub fn sheet(
                 .iter()
                 .find(|tg| tg.nr == i + 1)
                 .and_then(|tg| tg.note.as_ref().map(|n| n.0.clone())),
+            step: step_of(&b.id),
         });
     }
     if th > 0.0 {
         let ty = fy1 - th;
         c.width(NARROW);
-        let heads = ["bend", "direction", "angle", "inside_r", "allowance"];
+        let heads = [
+            "bend",
+            "direction",
+            "angle",
+            "inside_r",
+            "allowance",
+            "step",
+        ];
         for (ci, chunk) in blank.bends.chunks(rows.max(1)).enumerate() {
             let tx = fx1 - tw + ci as f64 * (col_w + TABLE_GAP);
             c.rect_stroke(tx, ty, col_w, th);
@@ -784,6 +808,7 @@ pub fn sheet(
                     text::deg(b.angle_deg),
                     text::mm(b.inside_radius),
                     text::mm(b.allowance),
+                    step_of(&b.id).map_or("–".to_string(), |n| n.to_string()),
                 ];
                 let mut x = tx;
                 for (j, tt) in cells.iter().enumerate() {

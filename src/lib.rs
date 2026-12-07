@@ -20,6 +20,7 @@
 //! std::fs::write("worktable.step", file).unwrap();
 //! ```
 
+pub mod bending;
 pub mod drawing;
 pub mod dxf;
 pub mod mesh;

@@ -36,6 +36,9 @@ fn main() {
         let path = format!("{}/{safe}.dxf", args[1]);
         std::fs::write(&path, &f.dxf).expect("write");
         println!("{path}: {} part(s)", f.part_ids.len());
+        if let Some(plan) = &f.bend_plan {
+            println!("  bend plan: {}", plan.to_json());
+        }
     }
     for s in &out.skipped {
         eprintln!("{}: {}", s.id, s.message);

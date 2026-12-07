@@ -112,6 +112,31 @@ const LABELS: &[(&str, [&str; 3])] = &[
     ("direction", ["Richting", "Direction", "Sens"]),
     ("inside_r", ["R binnen", "Inside R", "R intérieur"]),
     ("allowance", ["Toeslag", "Allowance", "Allongement"]),
+    ("step", ["Stap", "Step", "Étape"]),
+    (
+        "bend_order_planned",
+        [
+            "Stap = voorgestelde plooivolgorde; de plooier beslist.",
+            "Step = proposed bend order; the bender decides.",
+            "Étape = ordre de pliage proposé ; le plieur décide.",
+        ],
+    ),
+    (
+        "bend_order_manual",
+        [
+            "Plooivolgorde: door de plooier.",
+            "Bend order: by the bender.",
+            "Ordre de pliage : par le plieur.",
+        ],
+    ),
+    (
+        "bend_order_blocked",
+        [
+            "Plooivolgorde: niet plooibaar met het opgegeven gereedschap, nakijken.",
+            "Bend order: not bendable with the given tooling, check.",
+            "Ordre de pliage : non pliable avec l'outillage donné, à vérifier.",
+        ],
+    ),
     ("up", ["OP", "UP", "HAUT"]),
     ("down", ["NEER", "DOWN", "BAS"]),
     ("mm", ["Maten in mm", "Dimensions in mm", "Cotes en mm"]),
