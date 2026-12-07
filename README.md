@@ -282,6 +282,19 @@ their long dashes. Callouts leave the feature on a leader at 45°, or at 60°, 3
 sides of the sign, `2 × ⌀10,5`. On a thin view the overall dimension
 stands next to the view and the coordinates are written past it.
 
+**Bars, tubes and sections** (every skin face a plane holding one
+direction or a cylinder about it: a flat bar, a square or round bar, a
+hollow section, an angle, a channel, cut square or on a mitre) all get the
+same sheet (`bar.rs`, 0.22.0): the bar lies along the sheet, seen where
+its mitres show their true angle (a second view when they lie in other
+planes), with the length over the long points, the saw angle against the
+length and against square at each cut, the holes from the left end and the
+section with its name in the title block (`Koker 80 × 80 × 4, L = 1388,2`,
+`UPN 180`, `Platstaal 50 × 4`). Any smooth edge whose face turns away
+from the viewer there is drawn as outline, visible or hidden (ISO 128-2),
+never as a grey tangent line, and a hole in a side wall shows as its bore:
+two hidden lines through the wall with the hole's centre line.
+
 Every part sheet of a dossier with two or more positions has a **key
 picture** in a fixed cell left of the title block (60 × 40 mm): the whole
 assembly in grey with this sheet's part in black, so the reader sees where
@@ -321,6 +334,11 @@ rails under the shelves) show. The balloons stand in columns beside the
 picture and rows above and below it, each on the side nearest its part,
 and swap places until no two leaders cross.
 
+Groups with the same name (two balustrade sides both called *Spijlen*)
+are one sub-assembly sheet. The title block of the assembly says quantity
+1, every material, the weight when every part has one, and the overall
+size.
+
 **Identical parts share a sheet.** Two parts whose solids are the same
 part turned and moved (a kernel source per tread bakes each tread's place
 into its own solid; two balustrade flights each write their own baluster)
@@ -343,7 +361,10 @@ a rack (uprights dividing the front into bays, each bay holding levels)
 gets the upright centres chained above the front view and each bay's
 levels chained from the floor (the first bay's left of the view, the last
 bay's right of it, the bays in between inside), in place of the height
-runs. Which parts are uprights and which are levels comes from the view
+runs. A balustrade that climbs along a flight gets its run too, the
+longest bay between two posts (`6 × 103,13 (=618,8)`).
+
+Which parts are uprights and which are levels comes from the view
 when the template says so (`arrangement` on the parts, see
 [The view](#the-view)); a view without it gets a guess from the parts'
 proportions (full-height narrow members are uprights, flat members
@@ -361,6 +382,20 @@ parts list row links to its sheet and every sheet's title block links
 back; the dossier has bookmarks and page labels (`Voorblad`, `Pos 1`,
 `Pos 2`, …), and it is small: about 20 KB for the font and 1 to 3 KB a
 sheet, fully vector.
+
+**Stairs** (`stair.rs`, 0.22.0): three or more flat parts of one position
+whose centres climb by one step (the same rise and going each time) are a
+flight; a dog-leg stair is one position cut where the step changes, and a
+steel tray under a wooden tread gives way to the tread. Per DIN 18065 the
+treads are numbered from the bottom along the walking line in the top view
+(a circle where it starts, an arrow where it arrives), the rise chain runs
+from the floor or landing over every tread's top to the landing it
+arrives on (`191,5 | 8 × 176,47 (=1411,8)`), the going chain from nosing
+to nosing, the pitch stands where the nosing line meets the floor, the
+tread width across the first tread, and the floor and every landing are a
+phantom line (ISO 128-2 05.1) across the elevations. The remarks say each
+flight in words: treads, rise, going, pitch, the step length 2 × rise +
+going and the tread size.
 
 Besides the file the export describes every sheet (`sheets`): its kind
 (`flat` or `folded`), paper, scale, where the blank sits, material, every

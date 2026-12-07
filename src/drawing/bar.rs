@@ -33,7 +33,11 @@ fn plane_normal(solid: &Solid, fi: usize) -> Option<P3> {
     match solid.surfaces.get(f.surface)? {
         Surface::Plane { normal, .. } => {
             let n = unit(*normal);
-            Some(if f.same_sense { n } else { [-n[0], -n[1], -n[2]] })
+            Some(if f.same_sense {
+                n
+            } else {
+                [-n[0], -n[1], -n[2]]
+            })
         }
         _ => None,
     }
@@ -62,7 +66,10 @@ pub fn axis(solid: &Solid) -> Option<P3> {
     }
     let mut d: Option<P3> = skins.iter().find_map(|&i| cylinder(solid, i).map(|c| c.0));
     if d.is_none() {
-        let normals: Vec<P3> = skins.iter().filter_map(|&i| plane_normal(solid, i)).collect();
+        let normals: Vec<P3> = skins
+            .iter()
+            .filter_map(|&i| plane_normal(solid, i))
+            .collect();
         'outer: for (k, a) in normals.iter().enumerate() {
             for b in &normals[k + 1..] {
                 let c = cross(*a, *b);
@@ -91,7 +98,8 @@ pub fn axis(solid: &Solid) -> Option<P3> {
     // folded sheet, not a tube: a tube's section closes.
     let inner = skins.iter().any(|&i| solid.faces[i].role == "innerSkin");
     let long_edge = (0..solid.faces.len()).any(|i| {
-        solid.faces[i].role == "wall" && plane_normal(solid, i).is_some_and(|n| dot(n, d).abs() < 1e-3)
+        solid.faces[i].role == "wall"
+            && plane_normal(solid, i).is_some_and(|n| dot(n, d).abs() < 1e-3)
     });
     if inner && long_edge {
         return None;
@@ -154,7 +162,10 @@ pub fn section_name(solid: &Solid, ax: P3, wall: Option<f64>, lang: super::text:
     let inner: Vec<usize> = (0..solid.faces.len())
         .filter(|&i| solid.faces[i].role == "innerSkin")
         .collect();
-    let normals: Vec<P3> = outer.iter().filter_map(|&i| plane_normal(solid, i)).collect();
+    let normals: Vec<P3> = outer
+        .iter()
+        .filter_map(|&i| plane_normal(solid, i))
+        .collect();
     let radius = |faces: &[usize]| {
         faces
             .iter()

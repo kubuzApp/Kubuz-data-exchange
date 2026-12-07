@@ -1010,8 +1010,12 @@ fn plan_views(
     let mitre_dirs = bar
         .map(|ax| super::bar::mitre_views(solid, ax))
         .unwrap_or_default();
-    let mitres_facing =
-        |b: &Basis| -> usize { mitre_dirs.iter().filter(|m| dot(**m, b.d).abs() > 0.9999).count() };
+    let mitres_facing = |b: &Basis| -> usize {
+        mitre_dirs
+            .iter()
+            .filter(|m| dot(**m, b.d).abs() > 0.9999)
+            .count()
+    };
     let mut chosen: Vec<usize> = vec![0];
     for pair in [[1usize, 2], [3, 4]] {
         let score = |i: usize| -> (usize, usize) {
@@ -1279,12 +1283,12 @@ fn plan_views(
                     o.value.abs() <= SAME
                         || (o.value - top).abs() <= SAME
                         || o.sources.iter().any(|s| {
-                        s == "extent"
-                            || (!along
-                                && (s.starts_with("circle")
-                                    || s.starts_with("slot")
-                                    || s.starts_with("pattern")))
-                    })
+                            s == "extent"
+                                || (!along
+                                    && (s.starts_with("circle")
+                                        || s.starts_with("slot")
+                                        || s.starts_with("pattern")))
+                        })
                 });
             }
             ords.retain(|o| registry.claim(axis_w, o.value + min[axis]));
@@ -1784,6 +1788,20 @@ fn place_extras(v: &mut ViewPlan, s: f64) {
             }
         }
     }
+    // Every angle's extension line at the least radius, before any value
+    // is placed: a saw cut's two angles share a corner, and the second's
+    // line must not run through the first's value.
+    for ang in &v.angles {
+        let corner = [ang.corner[0] * s, ang.corner[1] * s];
+        sample_line(
+            corner,
+            [
+                corner[0] + ang.a[0] * (ANGLE_R + 2.0),
+                corner[1] + ang.a[1] * (ANGLE_R + 2.0),
+            ],
+            &mut obstacles,
+        );
+    }
     for ang in &mut v.angles {
         let corner = [ang.corner[0] * s, ang.corner[1] * s];
         let tw = font::width(&ang.text, H);
@@ -1809,11 +1827,22 @@ fn place_extras(v: &mut ViewPlan, s: f64) {
                 ];
                 let at = [centre[0] - tw / 2.0, centre[1] - H / 2.0];
                 let bx = [at[0] - 0.8, at[1] - 0.8, at[0] + tw + 0.8, at[1] + H + 0.8];
-                if k == 0 && frac == 0.5 || !hit(bx, &obstacles, &boxes) {
+                // Its own extension line grows with the arc.
+                let mut own = Vec::new();
+                sample_line(
+                    corner,
+                    [
+                        corner[0] + ang.a[0] * (r + 2.0),
+                        corner[1] + ang.a[1] * (r + 2.0),
+                    ],
+                    &mut own,
+                );
+                let free = !hit(bx, &obstacles, &boxes) && !hit(bx, &own, &[]);
+                if k == 0 && frac == 0.5 || free {
                     ang.at = at;
                     ang.box_ = bx;
                 }
-                if !hit(bx, &obstacles, &boxes) {
+                if free {
                     break 'fit;
                 }
             }

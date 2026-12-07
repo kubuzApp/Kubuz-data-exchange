@@ -15,6 +15,7 @@ use super::dims::{self, D};
 use super::iso::{Dir, Iso, Scene};
 use super::lists::{self, Row};
 use super::sheet::Paper;
+use super::stair::{self, On};
 use super::text::{self, Lang};
 use super::Meta;
 use crate::dxf::blank::P2;
@@ -89,6 +90,9 @@ struct Run {
     /// The parts' extent across the axis the run is dimensioned from
     /// (where the extension lines start).
     edge: f64,
+    /// For a run that climbs (balusters along a flight), where the last
+    /// part's extension line starts.
+    edge_last: f64,
 }
 
 /// The three views and the runs, ready to lay out.
@@ -99,6 +103,7 @@ pub struct Plan {
     ext: [f64; 6],
     runs: Vec<Run>,
     bays: Option<Bays>,
+    flights: Vec<super::stair::Flight>,
     /// What the export should say about the bays.
     pub notes: Vec<super::Note>,
 }
@@ -116,7 +121,12 @@ const SAME: f64 = 0.05;
 /// The runs: for every row, the groups of three or more parts whose
 /// centres stand on one line along an axis at one pitch (an L-shaped
 /// balustrade has a run on each leg).
-fn runs(scene: &Scene, owner_row: &[usize], rows: &[Row]) -> Vec<Run> {
+fn runs(
+    scene: &Scene,
+    owner_row: &[usize],
+    rows: &[Row],
+    flights: &[super::stair::Flight],
+) -> Vec<Run> {
     let mut out = Vec::new();
     for (ri, row) in rows.iter().enumerate() {
         let objs: Vec<usize> = (0..owner_row.len())
@@ -184,7 +194,73 @@ fn runs(scene: &Scene, owner_row: &[usize], rows: &[Row]) -> Vec<Run> {
                     count: along.len() - 1,
                     pitch,
                     edge,
+                    edge_last: edge,
                 });
+            }
+        }
+        // Climbing runs: four or more upright parts along a flight, one horizontal
+        // coordinate the same, the other and the height each stepping by
+        // one pitch. Their extension lines start at each end part's top
+        // (x, above the front view) or foot (y, under the left view).
+        for axis in 0..2 {
+            let other = 1 - axis;
+            let mut lines: Vec<Vec<usize>> = Vec::new();
+            for i in 0..centres.len() {
+                let b = bounds[i];
+                if taken[i] || b[5] - b[2] < (b[3] - b[0]).min(b[4] - b[1]) {
+                    continue;
+                }
+                match lines
+                    .iter_mut()
+                    .find(|l| (centres[i][other] - centres[l[0]][other]).abs() <= 10.0 * SAME)
+                {
+                    Some(l) => l.push(i),
+                    None => lines.push(vec![i]),
+                }
+            }
+            for mut line in lines {
+                line.sort_by(|&a, &b| centres[a][axis].total_cmp(&centres[b][axis]));
+                let c = |k: usize| centres[line[k]];
+                let step = |k: usize| (c(k + 1)[axis] - c(k)[axis], c(k + 1)[2] - c(k)[2]);
+                // Posts break a balustrade into bays: each stretch at one
+                // step is a run of its own.
+                let mut a = 0;
+                while a + 1 < line.len() {
+                    let (pitch, rise) = step(a);
+                    let mut b = a + 1;
+                    while b + 1 < line.len() && {
+                        let (p, r) = step(b);
+                        (p - pitch).abs() <= SAME && (r - rise).abs() <= SAME
+                    } {
+                        b += 1;
+                    }
+                    let stair_part = flights
+                        .iter()
+                        .any(|f| (f.going - pitch).abs() <= SAME && (f.rise - rise).abs() <= SAME);
+                    if b - a >= 3 && pitch >= 1.0 && rise.abs() > SAME && !stair_part {
+                        let edge_of = |i: usize| {
+                            if axis == 0 {
+                                bounds[i][5]
+                            } else {
+                                bounds[i][2]
+                            }
+                        };
+                        for &i in &line[a..=b] {
+                            taken[i] = true;
+                        }
+                        out.push(Run {
+                            pos: row.pos,
+                            axis,
+                            first: c(a)[axis],
+                            last: c(b)[axis],
+                            count: b - a,
+                            pitch,
+                            edge: edge_of(line[a]),
+                            edge_last: edge_of(line[b]),
+                        });
+                    }
+                    a = b;
+                }
             }
         }
     }
@@ -195,16 +271,38 @@ fn runs(scene: &Scene, owner_row: &[usize], rows: &[Row]) -> Vec<Run> {
         if !kept.iter().any(|k| {
             k.axis == r.axis
                 && k.count == r.count
-                && (k.first - r.first).abs() <= 10.0 * SAME
                 && (k.pitch - r.pitch).abs() <= SAME
+                && ((k.first - r.first).abs() <= 10.0 * SAME
+                    || (k.pos == r.pos && k.edge_last != k.edge))
         }) {
             kept.push(r);
         }
     }
+    // A climbing balustrade with bays of other widths (at a landing)
+    // keeps its longest bay: that one says the spacing.
+    let longest = |r: &Run| {
+        kept.iter()
+            .filter(|k| k.pos == r.pos && k.axis == r.axis && k.edge_last != k.edge)
+            .map(|k| k.count)
+            .max()
+            .unwrap_or(0)
+    };
+    let keep: Vec<bool> = kept
+        .iter()
+        .map(|r| r.edge_last == r.edge || r.count == longest(r))
+        .collect();
+    let mut kept: Vec<Run> = kept
+        .into_iter()
+        .zip(keep)
+        .filter_map(|(r, k)| k.then_some(r))
+        .collect();
+    // Nearest the view the run that starts nearest the edge: the next
+    // row's extension lines then pass its value by.
     kept.sort_by(|a, b| {
-        (a.axis, a.pos)
-            .cmp(&(b.axis, b.pos))
+        a.axis
+            .cmp(&b.axis)
             .then(a.first.total_cmp(&b.first))
+            .then(a.pos.cmp(&b.pos))
     });
     kept
 }
@@ -225,7 +323,8 @@ pub fn plan(
     let top = scene.render(Dir::Top)?;
     let left = scene.render(Dir::Left)?;
     let (bays, notes) = bays::find(scene, tags);
-    let mut runs = runs(scene, owner_row, rows);
+    let flights = super::stair::flights(scene, owner_row);
+    let mut runs = runs(scene, owner_row, rows, &flights);
     if bays.is_some() {
         // The levels chains say the heights bay by bay.
         runs.retain(|r| r.axis != 2);
@@ -237,6 +336,7 @@ pub fn plan(
         ext: scene.extents(),
         runs,
         bays,
+        flights,
         notes,
     })
 }
@@ -246,7 +346,7 @@ pub fn plan(
 /// order from the chain's first end to its last. A value that does not
 /// fit its piece goes beyond the chain's outer end for an end piece and
 /// a text row higher for a piece in between (ISO 129-1).
-fn chain(c: &mut Content, pieces: &[(P2, P2, String)], v: P2, level: f64) {
+pub(super) fn chain(c: &mut Content, pieces: &[(P2, P2, String)], v: P2, level: f64) {
     let n = pieces.len();
     if n == 0 {
         return;
@@ -312,9 +412,39 @@ pub fn sheet(
     plan: &Plan,
 ) -> ArrangementReport {
     let paper = Paper::A3;
-    let notes = [lang.t("arrangement_note")];
-    let (mut c, area) = lists::begin(paper, lang, &notes);
+    let flights = &plan.flights;
+    // Treads numbered on through the flights, bottom to top.
+    let first_no: Vec<usize> = flights
+        .iter()
+        .scan(1, |n, f| {
+            let k = *n;
+            *n += f.treads.len();
+            Some(k)
+        })
+        .collect();
+    let mut notes: Vec<String> = vec![lang.t("arrangement_note").into()];
+    if !flights.is_empty() {
+        notes.push(lang.t("stair_note").into());
+    }
+    for (f, k) in flights.iter().zip(&first_no) {
+        notes.push(stair::note(f, *k, lang));
+    }
+    let note_refs: Vec<&str> = notes.iter().map(String::as_str).collect();
+    let (mut c, area) = lists::begin(paper, lang, &note_refs);
     let ext = plan.ext;
+    // The rows each flight's chains take: the rise beside its elevation
+    // on the side it climbs to, the going under it, the tread width left
+    // of the top view (a flight along x) or under it (along y).
+    let count = |on: On, right: bool| {
+        flights
+            .iter()
+            .filter(|f| f.on() == on && f.climbs_right() == right)
+            .count() as f64
+    };
+    let (rise_fl, rise_fr) = (count(On::Front, false), count(On::Front, true));
+    let (rise_ll, rise_lr) = (count(On::Left, false), count(On::Left, true));
+    let going_f = rise_fl + rise_fr;
+    let going_l = rise_ll + rise_lr;
     let (lx, ly, lz) = (ext[3] - ext[0], ext[4] - ext[1], ext[5] - ext[2]);
     let nx = plan.runs.iter().filter(|r| r.axis == 0).count() as f64;
     let ny = plan.runs.iter().filter(|r| r.axis == 1).count() as f64;
@@ -342,9 +472,10 @@ pub fn sheet(
     let levels_left = leveled.contains(&0);
     let levels_right = n_bays > 1 && leveled.contains(&(n_bays - 1));
     let nl = if levels_left { 1.0 } else { 0.0 };
-    let left_of = (nz + nl + 1.0) * ROW + 4.0;
-    let below_top = ROW + 4.0;
-    let below_left = (ny + 1.0) * ROW + 4.0;
+    let left_of = (nz + nl + rise_fl + 1.0) * ROW + 4.0;
+    let below_top = (1.0 + going_l) * ROW + 4.0;
+    let below_left = (ny + going_l + 1.0) * ROW + 4.0;
+    let right_of = rise_lr * ROW + if rise_lr > 0.0 { 2.0 } else { 0.0 };
     let top = area[3];
     let (aw, ah) = (area[2] - area[0], top - area[1]);
     // A chain's end value that does not fit its piece is written beyond
@@ -373,8 +504,9 @@ pub fn sheet(
             .map(|r| end_w(r, first))
             .fold(0.0, f64::max)
     };
-    let gap_h =
-        GAP.max(reach(1, true)).max(reach(0, false)) + if levels_right { ROW + 4.0 } else { 0.0 };
+    let gap_h = GAP.max(reach(1, true)).max(reach(0, false))
+        + if levels_right { ROW + 4.0 } else { 0.0 }
+        + (rise_fr + rise_ll) * ROW;
     // A bay's first level, from the floor, is often too short for its
     // value, which then stands under the floor line.
     let floor_w = plan
@@ -384,9 +516,9 @@ pub fn sheet(
         .filter_map(|b| b.levels.first())
         .map(|z| font::width(&text::mm(z - ext[2]), dims::H) + dims::ARROW_L + 3.0)
         .fold(0.0, f64::max);
-    let gap_v = GAP.max(reach(2, true).max(floor_w) + 2.5);
+    let gap_v = GAP.max(reach(2, true).max(floor_w) + 2.5) + going_f * ROW;
     let fits = |s: f64| {
-        let w = left_of + lx * s + gap_h + ly * s + 4.0;
+        let w = left_of + lx * s + gap_h + ly * s + right_of + 4.0;
         let h = above + lz * s + (gap_v + ly * s + below_top).max(below_left) + 1.0;
         w <= aw && h <= ah
     };
@@ -396,7 +528,7 @@ pub fn sheet(
         .find(|&s| fits(s))
         .unwrap_or(0.01);
     let scale_text = text::scale(s);
-    let w = left_of + lx * s + gap_h + ly * s + 4.0;
+    let w = left_of + lx * s + gap_h + ly * s + right_of + 4.0;
     let h = above + lz * s + (gap_v + ly * s + below_top).max(below_left) + 1.0;
     // The white that is left goes in three: before the views, between
     // them and after them, so the views spread over the sheet.
@@ -491,7 +623,7 @@ pub fn sheet(
         lp(ext[4], ext[2]),
         lp(ext[1], ext[2]),
         [0.0, -1.0],
-        -(fy0 - (ny + 1.0) * ROW - 2.0),
+        -(fy0 - (ny + going_l + 1.0) * ROW - 2.0),
     ));
     dimensions.push(overall(
         &mut c,
@@ -499,7 +631,7 @@ pub fn sheet(
         fp(ext[0], ext[2]),
         fp(ext[0], ext[5]),
         [-1.0, 0.0],
-        -(fx0 - (nz + nl + 1.0) * ROW - 2.0),
+        -(fx0 - (nz + nl + rise_fl + 1.0) * ROW - 2.0),
     ));
     // The runs, one row each, inside the overall dimension.
     let (mut kx, mut ky, mut kz) = (0.0, 0.0, 0.0);
@@ -515,9 +647,9 @@ pub fn sheet(
                             fp(r.first, r.edge),
                             text::mm(r.first - ext[0]),
                         ),
-                        (fp(r.first, r.edge), fp(r.last, r.edge), t.clone()),
+                        (fp(r.first, r.edge), fp(r.last, r.edge_last), t.clone()),
                         (
-                            fp(r.last, r.edge),
+                            fp(r.last, r.edge_last),
                             fp(ext[3], ext[5]),
                             text::mm(ext[3] - r.last),
                         ),
@@ -533,10 +665,10 @@ pub fn sheet(
                     vec![
                         (
                             lp(ext[4], ext[2]),
-                            lp(r.last, r.edge),
+                            lp(r.last, r.edge_last),
                             text::mm(ext[4] - r.last),
                         ),
-                        (lp(r.last, r.edge), lp(r.first, r.edge), t.clone()),
+                        (lp(r.last, r.edge_last), lp(r.first, r.edge), t.clone()),
                         (
                             lp(r.first, r.edge),
                             lp(ext[1], ext[2]),
@@ -640,6 +772,98 @@ pub fn sheet(
                 from = z;
             }
             chain(&mut c, &pieces, v, line);
+        }
+    }
+
+    // The stairs: the floor and every landing a flight arrives on as a
+    // phantom line across the elevations (ISO 128-2 05.1), then each
+    // flight's chains.
+    if !flights.is_empty() {
+        let mut floors = vec![ext[2]];
+        for f in flights {
+            for z in [f.start, f.arrival].into_iter().flatten() {
+                if !floors.iter().any(|x| (x - z).abs() < 1.0) {
+                    floors.push(z);
+                }
+            }
+        }
+        c.save();
+        c.dash(&[8.0, 1.0, 0.5, 1.0, 0.5, 1.0], 0.0);
+        for z in &floors {
+            c.line(fp(ext[0], *z), [fx1 + 3.0, fp(0.0, *z)[1]]);
+            c.line([fx0 - 3.0, fp(0.0, *z)[1]], fp(ext[0], *z));
+            c.line([lx0 - 3.0, lp(0.0, *z)[1]], [lx1 + 3.0, lp(0.0, *z)[1]]);
+        }
+        c.restore();
+        let (mut k_fl, mut k_fr, mut k_ll, mut k_lr, mut k_gf, mut k_gl, mut k_wx, mut k_wy) =
+            (0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0);
+        let lr_rows = if levels_right { 1.0 } else { 0.0 };
+        for (k, (f, first)) in flights.iter().zip(&first_no).enumerate() {
+            // A second flight at the same pitch does not repeat it.
+            let show_pitch = !flights[..k]
+                .iter()
+                .any(|g| (g.rise - f.rise).abs() < 0.5 && (g.going - f.going).abs() < 0.5);
+            let right = f.climbs_right();
+            let rise = match (f.on(), right) {
+                (On::Front, false) => {
+                    k_fl += 1.0;
+                    ([-1.0, 0.0], -(fx0 - (nz + nl + k_fl) * ROW - 2.0))
+                }
+                (On::Front, true) => {
+                    k_fr += 1.0;
+                    ([1.0, 0.0], fx1 + (lr_rows + k_fr) * ROW + 2.0)
+                }
+                (On::Left, false) => {
+                    k_ll += 1.0;
+                    ([-1.0, 0.0], -(lx0 - reach(1, true) - k_ll * ROW - 2.0))
+                }
+                (On::Left, true) => {
+                    k_lr += 1.0;
+                    ([1.0, 0.0], lx1 + k_lr * ROW + 2.0)
+                }
+            };
+            let going = match f.on() {
+                On::Front => {
+                    k_gf += 1.0;
+                    ([0.0, -1.0], -(fy0 - k_gf * ROW - 2.0))
+                }
+                On::Left => {
+                    k_gl += 1.0;
+                    ([0.0, -1.0], -(fy0 - (ny + k_gl) * ROW - 2.0))
+                }
+            };
+            let width = match f.on() {
+                On::Front => {
+                    k_wx += 1.0;
+                    ([-1.0, 0.0], -(fx0 - k_wx * ROW - 2.0))
+                }
+                On::Left => {
+                    k_wy += 1.0;
+                    ([0.0, -1.0], -(ty0 - (1.0 + k_wy) * ROW - 2.0))
+                }
+            };
+            let place = stair::Place { rise, going, width };
+            let side = |p: [f64; 3]| match f.on() {
+                On::Front => fp(p[0], p[2]),
+                On::Left => lp(p[1], p[2]),
+            };
+            let top = |p: [f64; 3]| tp(p[0], p[1]);
+            let drawn = stair::draw(
+                &mut c, f, *first, ext[2], show_pitch, &place, &side, &top, &chain,
+            );
+            for d in drawn {
+                dimensions.push(DimReport {
+                    kind: d.kind.into(),
+                    axis: ["x", "y", "z"][d.axis].into(),
+                    view: d.view.into(),
+                    text: d.text,
+                    value: d.value,
+                    pos: None,
+                    count: (d.count > 0).then_some(d.count),
+                    pitch: (d.count > 0).then_some(d.step),
+                    first: None,
+                });
+            }
         }
     }
 

@@ -40,6 +40,7 @@ pub mod revolved;
 pub mod running;
 pub mod section;
 pub mod sheet;
+pub mod stair;
 pub mod text;
 
 pub use flat::SheetReport;
@@ -1325,3 +1326,5 @@ mod tests_congruent;
 mod tests_exploded;
 #[cfg(test)]
 mod tests_revolved;
+#[cfg(test)]
+mod tests_stair;

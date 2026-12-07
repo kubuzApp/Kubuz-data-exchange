@@ -100,10 +100,16 @@ def dxf_name(part_id):
     return "".join(c if c.isalnum() or c in "-_" else "_" for c in part_id) + ".dxf"
 
 
+def half_up(v, digits):
+    """Round half away from zero, as the drawing (Rust's `round`) does."""
+    k = 10**digits
+    return math.copysign(math.floor(abs(v) * k + 0.5), v) / k
+
+
 def mm_text(v):
     """A length as the drawing writes it: a tenth, decimal comma, no
     trailing zero."""
-    r = round(v, 1)
+    r = half_up(v, 1)
     if abs(r - round(r)) < 1e-9:
         return str(int(round(r)))
     return f"{r:.1f}".replace(".", ",")
@@ -112,7 +118,7 @@ def mm_text(v):
 def fine_text(v):
     """A pitch as the drawing writes it: to a hundredth when a tenth would
     drift over the field."""
-    r = round(v, 2)
+    r = half_up(v, 2)
     if abs(r - round(r, 1)) < 1e-9:
         return mm_text(r)
     return f"{r:.2f}".replace(".", ",")
@@ -544,10 +550,12 @@ def oboxes_overlap(p, q, by):
     return True
 
 
-def page_segments(page):
-    """Straight pieces of every stroked path, in mm from the lower left."""
+def page_segments(page, seq=False):
+    """Straight pieces of every stroked path, in mm from the lower left;
+    with `seq`, each with the paint order of its path."""
     h = page.rect.height
     segs = []
+    seqs = []
 
     def pt(p):
         return (p.x * PT, (h - p.y) * PT)
@@ -574,7 +582,24 @@ def page_segments(page):
                 r = item[1]
                 a, b, c, e = pt(r.top_left), pt(r.top_right), pt(r.bottom_right), pt(r.bottom_left)
                 segs += [(a, b), (b, c), (c, e), (e, a)]
-    return segs
+        seqs += [d.get("seqno", 0)] * (len(segs) - len(seqs))
+    return (segs, seqs) if seq else segs
+
+
+def page_masks(page):
+    """White filled rectangles (a label's ground over a grating), in mm
+    from the lower left, with their paint order: what was drawn before
+    one is hidden under it."""
+    h = page.rect.height
+    out = []
+    for d in page.get_drawings():
+        if d.get("type") != "f" or tuple(d.get("fill") or ()) != (1.0, 1.0, 1.0):
+            continue
+        for item in d["items"]:
+            if item[0] == "re":
+                r = item[1]
+                out.append(((r.x0 * PT, (h - r.y1) * PT, r.x1 * PT, (h - r.y0) * PT), d.get("seqno", 0)))
+    return out
 
 
 def seg_hits_box(seg, box):
@@ -1101,11 +1126,21 @@ def collision_problems(page, texts, prob, tag):
         for j in range(i + 1, len(boxes)):
             if oboxes_overlap(boxes[i][2], boxes[j][2], 0.1):
                 prob(f"{tag}: texts {boxes[i][0]!r} and {boxes[j][0]!r} overlap")
-    segs = page_segments(page)
+    segs, seqs = page_segments(page, seq=True)
+    masks = page_masks(page)
     for t, box, obox in boxes:
         if obox[3] <= 0.25 or obox[4] <= 0.25:
             continue
-        n = sum(1 for s in segs if seg_hits_box(s, shrink(box, 0.25)) and seg_hits_obox(s, obox, 0.25))
+        # A text on a white ground hides the lines drawn before it.
+        under = max(
+            (q for m, q in masks if m[0] <= box[0] + 0.05 and m[1] <= box[1] + 0.05 and m[2] >= box[2] - 0.05 and m[3] >= box[3] - 0.05),
+            default=-1,
+        )
+        n = sum(
+            1
+            for s, q in zip(segs, seqs)
+            if q > under and seg_hits_box(s, shrink(box, 0.25)) and seg_hits_obox(s, obox, 0.25)
+        )
         if n:
             prob(f"{tag}: {n} line(s) run through {t!r} at ({box[0]:.1f}, {box[1]:.1f})")
 
@@ -1433,8 +1468,8 @@ def folded_problems(sheet, view, words):
     if size:
         want = " × ".join(mm_text(x) for x in size)
         # A bar names its section and its length over the long points.
-        bar = f"L = {mm_text(max(size))}"
-        if not any(want in w or bar in w for w in words):
+        bars = [f"L = {mm_text(x)}" for x in size]
+        if not any(want in w or any(b in w for b in bars) for w in words):
             problems.append(f"size {want!r} not printed")
     return problems
 
@@ -1981,6 +2016,38 @@ def arrangement_problems(doc, report, view, prob):
                 for v in (along[0] - lo, hi - along[-1]):
                     if mm_text(v) not in words:
                         prob(f"{tag}: run {d['text']!r}: edge distance {mm_text(v)!r} not printed")
+        # Climbing runs (balusters along a flight): upright parts on one
+        # line across, stepping by one pitch along x or y and in height.
+        for axis in range(2):
+            other = 1 - axis
+            lines = []
+            for pid in ids:
+                b = by_id[pid]
+                if pid in taken or b[5] - b[2] < min(b[3] - b[0], b[4] - b[1]):
+                    continue
+                for ln in lines:
+                    if abs(centres[pid][other] - centres[ln[0]][other]) <= 0.6:
+                        ln.append(pid)
+                        break
+                else:
+                    lines.append([pid])
+            for ln in lines:
+                cs = sorted((centres[pid] for pid in ln), key=lambda c: c[axis])
+                for j, d in enumerate(runs):
+                    if j in used or d["axis"] != "xyz"[axis] or d["pos"] != sh["index"]:
+                        continue
+                    k = next((i for i, c in enumerate(cs) if abs(c[axis] - d["first"]) <= 0.6), None)
+                    if k is None or k + d["count"] >= len(cs):
+                        continue
+                    parsed = parse_run(d["text"])
+                    seg = cs[k : k + d["count"] + 1]
+                    rise = (seg[-1][2] - seg[0][2]) / d["count"]
+                    if abs(rise) > 0.05 and all(
+                        abs(c[axis] - (d["first"] + i * parsed[1])) <= 0.6 + 0.005 * i
+                        and abs(c[2] - (seg[0][2] + i * rise)) <= 0.6
+                        for i, c in enumerate(seg)
+                    ):
+                        used.add(j)
     for j, d in enumerate(runs):
         if j not in used:
             prob(f"{tag}: run {d['text']!r} (pos {d['pos']}) matches no line of parts")

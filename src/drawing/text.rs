@@ -202,6 +202,20 @@ const LABELS: &[(&str, [&str; 3])] = &[
     ("bar_channel", ["U-profiel", "Channel", "Profilé U"]),
     ("bar_section", ["Profiel", "Section", "Profilé"]),
     ("bar_length", ["L", "L", "L"]),
+    ("stair_treads", ["Treden", "Treads", "Marches"]),
+    ("stair_rise", ["optrede", "rise", "hauteur de marche"]),
+    ("stair_going", ["aantrede", "going", "giron"]),
+    ("stair_pitch", ["hellingshoek", "pitch", "pente"]),
+    ("stair_step", ["staplengte", "step length", "pas"]),
+    ("stair_tread", ["trede", "tread", "marche"]),
+    (
+        "stair_note",
+        [
+            "Treden genummerd van onder naar boven langs de looplijn (DIN 18065). Optrede bovenkant tot bovenkant, aantrede neus tot neus.",
+            "Treads numbered from the bottom along the walking line (DIN 18065). Rise top to top, going nosing to nosing.",
+            "Marches numérotées du bas le long de la ligne de foulée (DIN 18065). Hauteur dessus à dessus, giron nez à nez.",
+        ],
+    ),
     (
         "radius_note",
         ["Binnenradius plooien", "Inside bend radius", "Rayon intérieur des plis"],
