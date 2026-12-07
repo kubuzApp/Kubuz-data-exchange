@@ -1035,10 +1035,7 @@ pub fn write_drawings(view: &View, meta: &Meta) -> Result<DrawingsExport, String
             let sub: Vec<assembly::Instance> = instances
                 .iter()
                 .filter(|i| row_class[i.row] == c)
-                .map(|i| assembly::Instance {
-                    clear: false,
-                    ..*i
-                })
+                .map(|i| assembly::Instance { clear: false, ..*i })
                 .collect();
             let part = assembly::scene(&sub)
                 .and_then(|(sc, _, _)| sc.render(iso::Dir::Iso))

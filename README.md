@@ -495,7 +495,8 @@ its sheet); a short round at least that long is a sawn bar (`Rond staal
 on no laser or bend list. A view part may carry `density` (kg/m³, the
 kernel body's stock density); the drawings weigh with it unless the meta
 sets one for the material. Aluminium composite is no steel and weighs
-1500 kg/m³ by name.
+1500 kg/m³ by name. A callout keeps off the holes' centre crosses and the
+centre lines over a view.
 
 Besides the file the export describes every sheet (`sheets`): its kind
 (`flat` or `folded`), paper, scale, where the blank sits, material, every

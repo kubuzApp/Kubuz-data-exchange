@@ -444,6 +444,30 @@ pub fn layout(f: &Features, blank_bends: &[BendLine], s: f64, lang: Lang) -> Lay
     for b in &f.bends {
         sample(&Seg::Line { a: b.a, b: b.b }, s, &mut obstacles);
     }
+    // The holes' centre crosses and the centre lines over the view, as
+    // drawn: a cross 2 mm past its hole, a line 3 mm past each end.
+    let crosses = f.circles.iter().map(|ci| (ci.c, ci.r)).chain(
+        f.patterns
+            .iter()
+            .filter(|p| p.count() <= MARKED_HOLES)
+            .filter_map(|p| p.circle.map(|r| (p, r)))
+            .flat_map(|(p, r)| p.centres.iter().map(move |c| (*c, r))),
+    );
+    for (c, r) in crosses {
+        let (cc, e) = ([c[0] * s, c[1] * s], (r * s + 2.0).max(2.0));
+        sample_line([cc[0] - e, cc[1]], [cc[0] + e, cc[1]], &mut obstacles);
+        sample_line([cc[0], cc[1] - e], [cc[0], cc[1] + e], &mut obstacles);
+    }
+    for m in &f.marks {
+        let (a, b) = ([m[0][0] * s, m[0][1] * s], [m[1][0] * s, m[1][1] * s]);
+        let l = dist(a, b).max(1e-9);
+        let u = [(b[0] - a[0]) / l * 3.0, (b[1] - a[1]) / l * 3.0];
+        sample_line(
+            [a[0] - u[0], a[1] - u[1]],
+            [b[0] + u[0], b[1] + u[1]],
+            &mut obstacles,
+        );
+    }
     let mut boxes: Vec<[f64; 4]> = Vec::new();
     let mut chains: Vec<Chain> = Vec::new();
 
