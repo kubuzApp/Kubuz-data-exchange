@@ -245,6 +245,30 @@ pub fn draw_lines(
 }
 
 /// The pieces of a polyline inside a circle.
+/// A straight narrow line with a zigzag about every 60 mm of paper.
+fn zigzag(c: &mut crate::pdf::Content, a: P2, b: P2) {
+    let d = [b[0] - a[0], b[1] - a[1]];
+    let l = d[0].hypot(d[1]);
+    if l < 1e-6 {
+        return;
+    }
+    let (u, n) = ([d[0] / l, d[1] / l], [-d[1] / l, d[0] / l]);
+    let at = |t: f64, h: f64| [a[0] + u[0] * t + n[0] * h, a[1] + u[1] * t + n[1] * h];
+    let zs = ((l / 60.0).round() as usize).max(1);
+    let mut pts = vec![a];
+    for k in 0..zs {
+        let t = l * (k as f64 + 0.5) / zs as f64;
+        pts.extend([
+            at(t - 1.5, 0.0),
+            at(t - 0.75, 2.5),
+            at(t + 0.75, -2.5),
+            at(t + 1.5, 0.0),
+        ]);
+    }
+    pts.push(b);
+    c.polyline(&pts, false);
+}
+
 fn clip_circle(pts: &[P2], c: P2, r: f64) -> Vec<Vec<P2>> {
     let inside = |p: P2| (p[0] - c[0]).hypot(p[1] - c[1]) <= r;
     let mut out: Vec<Vec<P2>> = Vec::new();
@@ -480,6 +504,7 @@ pub fn sheet(
         ];
         (area(b) < 0.4 * area(iso.bbox)).then(|| crop(iso, b))
     });
+    let whole = iso.bbox;
     let iso = cropped.as_ref().unwrap_or(iso);
     let wide = |obj: usize| match pg.focus {
         None => true,
@@ -553,6 +578,24 @@ pub fn sheet(
         origin[1] + iso.bbox[3] * s,
     ];
     draw_lines(&mut c, iso, &pm, &wide, None);
+    // A picture closed in on a group ends where it cuts the rest: a
+    // narrow zigzag line along each cut edge (ISO 128-2 type 01.1).
+    if cropped.is_some() {
+        let b = iso.bbox;
+        let corners = [[b[0], b[1]], [b[2], b[1]], [b[2], b[3]], [b[0], b[3]]];
+        let cut = [
+            b[1] > whole[1] + 1e-6,
+            b[2] < whole[2] - 1e-6,
+            b[3] < whole[3] - 1e-6,
+            b[0] > whole[0] + 1e-6,
+        ];
+        c.width(super::dims::NARROW);
+        for (k, cut) in cut.into_iter().enumerate() {
+            if cut {
+                zigzag(&mut c, pm(corners[k]), pm(corners[(k + 1) % 4]));
+            }
+        }
+    }
 
     // Which marked rows are too small to point at: they go to a detail
     // view when there is room for one beside the parts list.
