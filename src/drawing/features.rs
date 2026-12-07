@@ -113,6 +113,9 @@ pub struct Features {
     /// axis of a tube, of a bore in its side wall): no ordinate comes from
     /// them, but a callout keeps off them.
     pub marks: Vec<[P2; 2]>,
+    /// The symmetry line of a bar whose holes sit on it: drawn as a centre
+    /// line and in `marks`, in place of the holes' cross ordinate.
+    pub symmetry: Vec<[P2; 2]>,
 }
 
 pub fn features(blank: &Blank) -> Features {

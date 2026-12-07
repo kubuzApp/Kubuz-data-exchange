@@ -570,55 +570,91 @@ pub(crate) fn net_area(f: &Features) -> f64 {
 /// wood, board, glass, stone or rubber (an unknown name counts as metal).
 pub(crate) fn metal(material: &str) -> bool {
     let m = material.to_uppercase();
-    ![
-        "CONCRETE",
-        "BETON",
-        "BÉTON",
-        "GLAS",
-        "VERRE",
-        "VSG",
-        "ESG",
-        "MDF",
-        "HPL",
-        "TRESPA",
-        "EPDM",
-        "RUBBER",
-        "CAOUTCHOUC",
-        "OAK",
-        "EIK",
-        "CHÊNE",
-        "CHENE",
-        "BEECH",
-        "BEUK",
-        "HÊTRE",
-        "WOOD",
-        "HOUT",
-        "BOIS",
-        "TIMBER",
-        "PINE",
-        "GRENEN",
-        "SPRUCE",
-        "VUREN",
-        "LARCH",
-        "LARIKS",
-        "MULTIPLEX",
-        "PLYWOOD",
-        "OSB",
-        "VENEER",
-        "FINEER",
-        "PLACAGE",
-        "STONE",
-        "STEEN",
-        "PIERRE",
-        "GRANIET",
-        "GRANITE",
-    ]
-    .iter()
-    .any(|n| m.contains(n))
+    plastic(material).is_none()
+        && ![
+            "CONCRETE",
+            "BETON",
+            "BÉTON",
+            "GLAS",
+            "VERRE",
+            "VSG",
+            "ESG",
+            "MDF",
+            "HPL",
+            "TRESPA",
+            "EPDM",
+            "RUBBER",
+            "CAOUTCHOUC",
+            "OAK",
+            "EIK",
+            "CHÊNE",
+            "CHENE",
+            "BEECH",
+            "BEUK",
+            "HÊTRE",
+            "WOOD",
+            "HOUT",
+            "BOIS",
+            "TIMBER",
+            "PINE",
+            "GRENEN",
+            "SPRUCE",
+            "VUREN",
+            "LARCH",
+            "LARIKS",
+            "MULTIPLEX",
+            "PLYWOOD",
+            "OSB",
+            "VENEER",
+            "FINEER",
+            "PLACAGE",
+            "STONE",
+            "STEEN",
+            "PIERRE",
+            "GRANIET",
+            "GRANITE",
+        ]
+        .iter()
+        .any(|n| m.contains(n))
 }
 
 /// Densities in kg/m³ by material name, for the weight when the meta
 /// gives none.
+/// A plastic named by its code or name as a word ("PE zwart", "PA6",
+/// "Plexiglas"): its density in kg/m³.
+fn plastic(material: &str) -> Option<f64> {
+    let m = material.to_uppercase();
+    let words: Vec<&str> = m
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|w| !w.is_empty())
+        .collect();
+    let word = |codes: &[&str]| {
+        words.iter().any(|w| {
+            codes.iter().any(|c| {
+                *w == *c || (w.starts_with(c) && w[c.len()..].chars().all(|d| d.is_ascii_digit()))
+            })
+        })
+    };
+    let has = |needles: &[&str]| needles.iter().any(|n| m.contains(n));
+    if word(&["PE", "HDPE", "PEHD", "LDPE", "PE500", "PE1000"]) || has(&["POLYETH"]) {
+        Some(950.0)
+    } else if word(&["PP"]) || has(&["POLYPROP"]) {
+        Some(900.0)
+    } else if word(&["PVC"]) {
+        Some(1400.0)
+    } else if word(&["PA", "NYLON"]) || has(&["POLYAMID"]) {
+        Some(1140.0)
+    } else if word(&["POM", "DELRIN"]) {
+        Some(1410.0)
+    } else if word(&["PMMA"]) || has(&["PLEXI", "ACRYL"]) {
+        Some(1190.0)
+    } else if word(&["PC"]) || has(&["POLYCARB"]) {
+        Some(1200.0)
+    } else {
+        None
+    }
+}
+
 pub fn density(material: &str) -> Option<f64> {
     let m: String = material
         .to_uppercase()
@@ -630,6 +666,9 @@ pub fn density(material: &str) -> Option<f64> {
     }
     let has = |needles: &[&str]| needles.iter().any(|n| m.contains(n));
     let starts = |needles: &[&str]| needles.iter().any(|n| m.starts_with(n));
+    if let Some(d) = plastic(material) {
+        return Some(d);
+    }
     // Building materials before metals: "C25/30" is concrete, not a C45 steel.
     if has(&["CONCRETE", "BETON", "BÉTON"]) {
         return Some(2400.0);

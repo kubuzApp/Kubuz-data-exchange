@@ -450,6 +450,17 @@ wall (`Dikte 1,5 mm`, `t = 1,5` on the end view), and the lower outline of
 a tube is a full line like the upper one. A name such as `60x100` is
 written `60 × 100`.
 
+Holes on the middle of a bar across its length get the bar's centre line
+instead of a cross ordinate whose projection line would run the whole
+bar. A sub-assembly sheet whose group takes a small corner of the whole
+closes in on that group with a margin of the rest around it, and a sheet
+whose parts list is short puts its picture under the list across the
+sheet's width when that gives a bigger scale. A short round part (a foot,
+a nut, a rosette) is weighed along its axis and gives that length as its
+thickness, plastics (PE, PP, PVC, PA, POM, PMMA, PC) weigh as themselves
+and stay off the laser list, and a tangent line that hugs an outline on
+paper (the round corners of a thin tube's side) is left out.
+
 Besides the file the export describes every sheet (`sheets`): its kind
 (`flat` or `folded`), paper, scale, where the blank sits, material, every
 chain with its stations and the features that put them there, every section

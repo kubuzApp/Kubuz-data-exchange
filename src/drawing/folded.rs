@@ -843,6 +843,37 @@ fn minor_bound(solid: &Solid) -> f64 {
 /// Which vertices may carry a dimension: sharp (no smooth edge), not
 /// minor (no adjacent sharp edge shorter than the bound, the edges
 /// across the sheet's thickness aside).
+/// Holes on a bar's middle across its length: the middle becomes a centre
+/// line (`mids`) and their cross ordinate is not written, so no projection
+/// line runs the bar's length to it. `axis` is the view axis across the bar.
+pub(super) fn mid_holes(
+    ords: &mut Vec<super::features::Ordinate>,
+    axis: usize,
+    axis_w: P3,
+    ax: P3,
+    max: P2,
+    mids: &mut Vec<[P2; 2]>,
+) {
+    if dot(axis_w, ax).abs() > 1e-6 {
+        return;
+    }
+    let half = max[axis] / 2.0;
+    let on_mid = |o: &super::features::Ordinate| {
+        (o.value - half).abs() <= SAME
+            && o.sources.iter().all(|s| {
+                s.starts_with("circle") || s.starts_with("slot") || s.starts_with("pattern")
+            })
+    };
+    if ords.iter().any(on_mid) {
+        ords.retain(|o| !on_mid(o));
+        mids.push(if axis == 1 {
+            [[0.0, half], [max[0], half]]
+        } else {
+            [[half, 0.0], [half, max[1]]]
+        });
+    }
+}
+
 fn dimensionable(solid: &Solid, topo: &Topology, t: f64) -> (Vec<bool>, usize) {
     let bound = minor_bound(solid);
     let mut minor = 0;
@@ -1306,6 +1337,7 @@ fn plan_views(
             .map(|(p, q)| [shift(p), shift(q)])
             .collect();
         feat.max = max;
+        let mut mids: Vec<[P2; 2]> = Vec::new();
         for axis in 0..2 {
             let axis_w = if axis == 0 { b.r } else { b.u };
             let ords = if axis == 0 {
@@ -1345,9 +1377,14 @@ fn plan_views(
                                         || s.starts_with("pattern")))
                         })
                 });
+                if !along {
+                    mid_holes(ords, axis, axis_w, ax, max, &mut mids);
+                }
             }
             ords.retain(|o| registry.claim(axis_w, o.value + min[axis]));
         }
+        feat.marks.extend(mids.iter().copied());
+        feat.symmetry = mids;
 
         // Bend angles and tags where the bend's axis points at the viewer.
         let mut angles = Vec::new();
@@ -1665,6 +1702,8 @@ fn plan_views(
             .map(|s| vec![shift_seg(s)])
             .collect();
         feat.max = max;
+        let bar_axis = super::bar::axis(solid);
+        let mut mids: Vec<[P2; 2]> = Vec::new();
         for axis in 0..2 {
             let axis_w = if axis == 0 { b.r } else { b.u };
             let ords = if axis == 0 {
@@ -1683,8 +1722,13 @@ fn plan_views(
                         d > SAME && d <= t + SAME && (w - mid).abs() > (v - mid).abs()
                     })
             });
+            if let Some(ax) = bar_axis {
+                mid_holes(ords, axis, axis_w, ax, max, &mut mids);
+            }
             ords.retain(|o| registry.claim(axis_w, o.value + min[axis]));
         }
+        feat.marks.extend(mids.iter().copied());
+        feat.symmetry = mids;
         // The arrow on the front view: from the viewer's side of the
         // flange's centre, out of the view's box, pointing at it.
         {
@@ -2448,6 +2492,8 @@ pub fn sheet(
     } else {
         None
     };
+    // A disc, nut or foot: its length along its axis.
+    let ext_t = super::bar::extrusion(solid).map(|d| super::bar::length(solid, d));
     let plate_t = if a.bends.is_empty() {
         super::bar::plate(solid).map(|p| p.1)
     } else {
@@ -2502,6 +2548,7 @@ pub fn sheet(
             (None, _) if info.thickness > 0.0 => format!("{} mm", text::mm(info.thickness)),
             (None, Some(w)) => format!("{} mm", text::mm(w)),
             // Glass, wood or stone: its smallest size.
+            (None, None) if ext_t.is_some() => format!("{} mm", text::mm(ext_t.unwrap_or(0.0))),
             (None, None) if !super::flat::metal(info.material) => format!(
                 "{} mm",
                 text::mm(bbox.iter().cloned().fold(f64::INFINITY, f64::min))
@@ -2663,7 +2710,33 @@ pub fn sheet(
         // edges of the part.
         c.width(NARROW * 0.7);
         c.stroke_gray(0.6);
-        draw(&mut c, &view.proj.smooth);
+        // A tangent line closer than a line's width or two to an outline
+        // (the round corners of a thin tube's side) only greys the edge.
+        let near = 0.7 / sv;
+        let hugs = |a: P2, b: P2| {
+            view.proj.visible.iter().any(|v| match *v {
+                Seg::Line { a: p, b: q } => {
+                    let d = [q[0] - p[0], q[1] - p[1]];
+                    let l = d[0].hypot(d[1]);
+                    l > 1e-9
+                        && [a, b].iter().all(|x| {
+                            let w = [x[0] - p[0], x[1] - p[1]];
+                            let t = (w[0] * d[0] + w[1] * d[1]) / (l * l);
+                            (-0.01..=1.01).contains(&t)
+                                && (w[0] * d[1] - w[1] * d[0]).abs() / l < near
+                        })
+                }
+                _ => false,
+            })
+        };
+        let tangents: Vec<Seg> = view
+            .proj
+            .smooth
+            .iter()
+            .filter(|sg| !matches!(**sg, Seg::Line { a, b } if hugs(a, b)))
+            .cloned()
+            .collect();
+        draw(&mut c, &tangents);
         c.stroke_gray(0.0);
         c.width(if i == iso { NARROW } else { WIDE });
         draw(&mut c, &view.proj.visible);
@@ -2671,8 +2744,11 @@ pub fn sheet(
             // The axis of a round bar or tube: a centre line a little
             // past the part at both ends.
             c.width(NARROW);
-            for (a, b) in super::project::centre_axes(solid, &view.proj.basis) {
-                let (pa, pb) = (pm(shift(a)), pm(shift(b)));
+            let axes = super::project::centre_axes(solid, &view.proj.basis)
+                .into_iter()
+                .map(|(a, b)| (pm(shift(a)), pm(shift(b))))
+                .chain(view.feat.symmetry.iter().map(|m| (pm(m[0]), pm(m[1]))));
+            for (pa, pb) in axes {
                 let len = dist(pa, pb);
                 if len < 1e-6 {
                     continue;

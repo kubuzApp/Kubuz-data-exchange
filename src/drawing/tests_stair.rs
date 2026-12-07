@@ -151,3 +151,57 @@ fn a_times_sign_between_numbers_gets_its_spaces() {
     assert_eq!(t("Boxed 2 × 3"), "Boxed 2 × 3");
     assert_eq!(t("Box"), "Box");
 }
+
+#[test]
+fn plastics_weigh_as_themselves_and_are_no_metal() {
+    assert_eq!(super::flat::density("PE zwart"), Some(950.0));
+    assert_eq!(super::flat::density("PA6"), Some(1140.0));
+    assert_eq!(super::flat::density("Plexiglas"), Some(1190.0));
+    assert!(!super::flat::metal("PE zwart"));
+    assert!(super::flat::metal("S235JR"));
+}
+
+#[test]
+fn a_short_round_part_is_weighed_along_its_axis() {
+    let weighed = solids("frame_cabinet")
+        .iter()
+        .filter(|s| super::bar::axis(s).is_none() && super::bar::plate(s).is_none())
+        .filter_map(|s| super::bar::extrusion(s).and_then(|d| super::bar::volume(s, d)))
+        .count();
+    assert!(weighed > 0, "no foot, nut or disc weighed");
+}
+
+#[test]
+fn holes_on_a_bars_middle_get_a_centre_line_not_an_ordinate() {
+    use super::features::Ordinate;
+    let o = |v: f64, s: &str| Ordinate {
+        value: v,
+        sources: vec![s.into()],
+        points: vec![],
+    };
+    let mut ords = vec![o(0.0, "extent"), o(50.0, "circle-0"), o(100.0, "extent")];
+    let mut mids = Vec::new();
+    super::folded::mid_holes(
+        &mut ords,
+        1,
+        [0.0, 1.0, 0.0],
+        [1.0, 0.0, 0.0],
+        [2688.0, 100.0],
+        &mut mids,
+    );
+    assert_eq!(ords.len(), 2);
+    assert_eq!(mids, vec![[[0.0, 50.0], [2688.0, 50.0]]]);
+    // Off the middle the hole keeps its ordinate.
+    let mut ords = vec![o(30.0, "circle-0")];
+    let mut mids = Vec::new();
+    super::folded::mid_holes(
+        &mut ords,
+        1,
+        [0.0, 1.0, 0.0],
+        [1.0, 0.0, 0.0],
+        [2688.0, 100.0],
+        &mut mids,
+    );
+    assert_eq!(ords.len(), 1);
+    assert!(mids.is_empty());
+}

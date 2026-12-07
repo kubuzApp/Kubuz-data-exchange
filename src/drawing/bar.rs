@@ -82,6 +82,16 @@ fn slice(solid: &Solid, d: P3) -> bool {
 
 /// The straight prism's direction, bar or slice; see [`axis`].
 pub fn prism(solid: &Solid) -> Option<P3> {
+    extruded(solid, true)
+}
+
+/// The direction of any straight extrusion, a short round one (a disc,
+/// a nut, a foot) too: what its weight is measured along.
+pub fn extrusion(solid: &Solid) -> Option<P3> {
+    extruded(solid, false)
+}
+
+fn extruded(solid: &Solid, bars_only: bool) -> Option<P3> {
     let skins: Vec<usize> = (0..solid.faces.len())
         .filter(|&i| skin(&solid.faces[i].role))
         .collect();
@@ -129,7 +139,7 @@ pub fn prism(solid: &Solid) -> Option<P3> {
         return None;
     }
     let round_only = skins.iter().all(|&i| cylinder(solid, i).is_some());
-    if round_only {
+    if round_only && bars_only {
         // A rolled sheet is open along its seam; a bar or tube closes.
         let topo = super::project::topology(solid);
         if super::project::rounds(solid, &topo, &["outerSkin"]).is_empty() {

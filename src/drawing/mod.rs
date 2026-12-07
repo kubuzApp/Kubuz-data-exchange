@@ -731,6 +731,11 @@ pub fn write_drawings(view: &View, meta: &Meta) -> Result<DrawingsExport, String
                 }
                 None => bar::label(solid, ax, lang),
             });
+        } else if let Some(ax) = bar::extrusion(&view.solids[g.solid]) {
+            // A disc, nut or foot: no bar, but still weighed.
+            row.weight = bar::volume(&view.solids[g.solid], ax)
+                .zip(flat::density_of(&g.material, meta))
+                .map(|(v, d)| v * 1e-9 * d);
         }
         if g.weight.is_some() {
             row.weight = g.weight;

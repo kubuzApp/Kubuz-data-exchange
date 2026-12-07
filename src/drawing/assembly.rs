@@ -327,6 +327,78 @@ fn row_sizes(iso: &Iso, owner_row: &[usize], pm: &dyn Fn(P2) -> P2, n_rows: usiz
     size
 }
 
+/// The part of `iso` inside `b`: each polyline cut at the box's edges.
+fn crop(iso: &Iso, b: [f64; 4]) -> Iso {
+    let inside = |q: P2| q[0] >= b[0] && q[0] <= b[2] && q[1] >= b[1] && q[1] <= b[3];
+    // The part of segment p..q inside the box (Liang-Barsky).
+    let clip = |p: P2, q: P2| -> Option<(P2, P2)> {
+        let d = [q[0] - p[0], q[1] - p[1]];
+        let (mut t0, mut t1) = (0.0f64, 1.0f64);
+        for (pk, qk) in [
+            (-d[0], p[0] - b[0]),
+            (d[0], b[2] - p[0]),
+            (-d[1], p[1] - b[1]),
+            (d[1], b[3] - p[1]),
+        ] {
+            if pk.abs() < 1e-12 {
+                if qk < 0.0 {
+                    return None;
+                }
+            } else {
+                let r = qk / pk;
+                if pk < 0.0 {
+                    t0 = t0.max(r);
+                } else {
+                    t1 = t1.min(r);
+                }
+            }
+        }
+        (t0 <= t1).then(|| {
+            (
+                [p[0] + d[0] * t0, p[1] + d[1] * t0],
+                [p[0] + d[0] * t1, p[1] + d[1] * t1],
+            )
+        })
+    };
+    let mut out = Iso {
+        polylines: Vec::new(),
+        owner: Vec::new(),
+        thin: Vec::new(),
+        bbox: b,
+    };
+    for (k, pl) in iso.polylines.iter().enumerate() {
+        let mut cur: Vec<P2> = Vec::new();
+        let mut flush = |cur: &mut Vec<P2>| {
+            if cur.len() > 1 {
+                out.polylines.push(std::mem::take(cur));
+                out.owner.push(iso.owner[k]);
+                out.thin.push(iso.thin.get(k).copied().unwrap_or(false));
+            }
+            cur.clear();
+        };
+        for w in pl.windows(2) {
+            match clip(w[0], w[1]) {
+                Some((a, e)) => {
+                    if cur
+                        .last()
+                        .is_none_or(|l| (l[0] - a[0]).hypot(l[1] - a[1]) > 1e-9)
+                    {
+                        flush(&mut cur);
+                        cur.push(a);
+                    }
+                    cur.push(e);
+                    if !inside(w[1]) {
+                        flush(&mut cur);
+                    }
+                }
+                None => flush(&mut cur),
+            }
+        }
+        flush(&mut cur);
+    }
+    out
+}
+
 /// Draw assembly sheet `pg` into reserved page `page` (A3), with the
 /// parts list rows `bom_range` of `bom` beside it. Returns the report.
 #[allow(clippy::too_many_arguments)]
@@ -352,6 +424,7 @@ pub fn sheet(
     // The parts list in the top right corner, against the frame; without
     // one the picture takes the sheet's width.
     let [_, _, fx1, fy1] = paper.frame();
+    let has_bom = bom.is_some();
     let (bx, bom_bottom) = match bom {
         Some((bom, range)) => {
             let bx = fx1 - bom.width();
@@ -360,6 +433,42 @@ pub fn sheet(
         None => (area[2] + 6.0, area[1]),
     };
     let row_group = |obj: usize| owner_row.get(obj).map(|&r| pg.row_group[r]);
+    // A group that takes a small corner of the whole: the picture closes
+    // in on it, with a margin of the rest around it as context.
+    let cropped = pg.focus.and_then(|g| {
+        let mut b = [
+            f64::INFINITY,
+            f64::INFINITY,
+            f64::NEG_INFINITY,
+            f64::NEG_INFINITY,
+        ];
+        for (k, pl) in iso.polylines.iter().enumerate() {
+            if row_group(iso.owner[k]) != Some(g) {
+                continue;
+            }
+            for q in pl {
+                b = [
+                    b[0].min(q[0]),
+                    b[1].min(q[1]),
+                    b[2].max(q[0]),
+                    b[3].max(q[1]),
+                ];
+            }
+        }
+        let area = |b: [f64; 4]| (b[2] - b[0]).max(0.0) * (b[3] - b[1]).max(0.0);
+        if !b[0].is_finite() {
+            return None;
+        }
+        let m = 0.25 * (b[2] - b[0]).max(b[3] - b[1]);
+        let b = [
+            (b[0] - m).max(iso.bbox[0]),
+            (b[1] - m).max(iso.bbox[1]),
+            (b[2] + m).min(iso.bbox[2]),
+            (b[3] + m).min(iso.bbox[3]),
+        ];
+        (area(b) < 0.4 * area(iso.bbox)).then(|| crop(iso, b))
+    });
+    let iso = cropped.as_ref().unwrap_or(iso);
     let wide = |obj: usize| match pg.focus {
         None => true,
         Some(g) => row_group(obj) == Some(g),
@@ -382,16 +491,27 @@ pub fn sheet(
         2.0
     };
     // The picture area left of the parts list.
-    let px0 = area[0] + mx;
-    let px1 = bx - 6.0 - mx;
-    let py0 = area[1] + my;
-    let py1 = area[3] - my;
     let (mw, mh) = (iso.bbox[2] - iso.bbox[0], iso.bbox[3] - iso.bbox[1]);
-    let s = sheet::OVERVIEW_SCALES
-        .iter()
-        .copied()
-        .find(|s| mw * s <= px1 - px0 && mh * s <= py1 - py0)
-        .unwrap_or(0.01);
+    let fit = |b: [f64; 4]| {
+        sheet::OVERVIEW_SCALES
+            .iter()
+            .copied()
+            .find(|s| mw * s <= b[2] - b[0] && mh * s <= b[3] - b[1])
+            .unwrap_or(0.01)
+    };
+    // Left of the parts list, or under it across the sheet's width when a
+    // short list leaves that the bigger room (then no detail view).
+    let left = [area[0] + mx, area[1] + my, bx - 6.0 - mx, area[3] - my];
+    let under = [
+        area[0] + mx,
+        area[1] + my,
+        area[2] - mx,
+        bom_bottom - 6.0 - my,
+    ];
+    let below = has_bom && fit(under) > fit(left) * 1.001;
+    let [px0, py0, px1, py1] = if below { under } else { left };
+    let bx = if below { area[2] + 4.0 } else { bx };
+    let s = fit([px0, py0, px1, py1]);
     let scale_text = text::scale(s);
     let origin = [
         (px0 + px1) / 2.0 - (iso.bbox[0] + iso.bbox[2]) / 2.0 * s,
@@ -474,7 +594,11 @@ pub fn sheet(
     }
 
     // The balloons on the main picture.
-    let room = [area[0], area[1], bx - 4.0, area[3]];
+    let room = if below {
+        [area[0], area[1], area[2], bom_bottom - 4.0]
+    } else {
+        [area[0], area[1], bx - 4.0, area[3]]
+    };
     let mut balloons_out = Vec::new();
     let anchors = balloons::anchors(iso, &|o| marked_key(o, &on_main), &pm, bbox);
     let slots = balloons::place(
@@ -506,7 +630,7 @@ pub fn sheet(
         let slots: Vec<Slot> = balloons::place(
             &anchors,
             bbox,
-            [area[0], area[1], bx - 4.0, area[3]],
+            room,
             RING,
             LABEL_GAP,
             &[Side::Left, Side::Right],
