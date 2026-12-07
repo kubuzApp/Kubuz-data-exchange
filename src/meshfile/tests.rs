@@ -431,3 +431,45 @@ fn usdz_anchoring_says_floor_or_wall_and_is_left_out_without_it() {
     let glb = json!({ "format": "glb", "name": "cubes", "anchoring": "wall" });
     assert!(write_mesh_json(&view, &glb.to_string()).is_ok());
 }
+
+fn run_shared(view: &Value, format: &str) -> super::MeshOut {
+    let options = json!({ "format": format, "name": "cubes", "lang": "nl", "share": true });
+    write_mesh_json(&view.to_string(), &options.to_string()).expect("written")
+}
+
+#[test]
+fn glb_share_points_equal_parts_at_one_mesh() {
+    let (apart, _) = glb_json(&run(&three_cubes(), "glb").files[0].data);
+    let (shared, _) = glb_json(&run_shared(&three_cubes(), "glb").files[0].data);
+    assert_eq!(apart["meshes"].as_array().unwrap().len(), 3);
+    // a and b: same solid, same look, moved only. c is mirrored and keeps a baked mesh.
+    assert_eq!(shared["meshes"].as_array().unwrap().len(), 2);
+    let nodes = shared["nodes"].as_array().unwrap();
+    let mesh_of = |name: &str| {
+        nodes
+            .iter()
+            .find(|n| n["extras"]["partId"] == name)
+            .unwrap()["mesh"]
+            .clone()
+    };
+    assert_eq!(mesh_of("a"), mesh_of("b"));
+    assert_ne!(mesh_of("a"), mesh_of("c"));
+    assert_eq!(nodes.len(), apart["nodes"].as_array().unwrap().len());
+}
+
+#[test]
+fn usdz_share_writes_a_prototype_once_and_references_it() {
+    let (_, apart) = usdz_layer(&run(&three_cubes(), "usdz").files[0].data);
+    let (_, shared) = usdz_layer(&run_shared(&three_cubes(), "usdz").files[0].data);
+    assert!(!apart.contains("Prototypes"));
+    assert!(shared.contains("    class Scope \"Prototypes\""));
+    assert_eq!(shared.matches("def Mesh \"Shape_0\"").count(), 1);
+    assert_eq!(
+        shared
+            .matches("prepend references = </cubes/Prototypes/Shape_0>")
+            .count(),
+        2
+    );
+    assert_eq!(shared.matches("point3f[] points").count(), 2);
+    assert_eq!(apart.matches("point3f[] points").count(), 3);
+}

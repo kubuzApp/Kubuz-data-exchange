@@ -424,7 +424,7 @@ In Rust: `kubuz_data_exchange::write_drawings_json(&view_json, &meta_json)`.
 
 ## Mesh files: GLB, STL, OBJ, USDZ
 
-`exportMesh(view, { format, name, lang, anchoring })` writes a 3D model to look at,
+`exportMesh(view, { format, name, lang, anchoring, share })` writes a 3D model to look at,
 render or print, from the same view the STEP writer reads, but from triangles:
 a part's solid must be `mesh` (the kernel's viewer triangles, or a bought
 part's). A B-rep solid has no triangles and is left out under `skipped`.
@@ -479,6 +479,14 @@ white PNG with the holes clear, the material's `baseColorTexture` on those UVs,
 part's tiling texture is left off. A mask over 8192 px a side, or a mesh without
 a uv per vertex, drops the cutout: the part is written solid and the cutout is
 listed under `skipped` as `<solid> cutout`. STL and OBJ ignore cutouts.
+
+`share: true` (GLB and USDZ, 0.20.0) keeps the file small for AR: parts of the
+same solid and look that are only turned or moved (a row of equal tubes, bolts,
+shelves) use one mesh. GLB points their nodes at one glTF mesh; USDZ writes the
+mesh once under an abstract `class Scope "Prototypes"` below the root and gives
+each part's `Geometry` a `prepend references` to it. Mirrored or scaled parts
+keep their own baked mesh. Without it (the default) every part has its own mesh,
+to animate or edit each one.
 
 `anchoring: "floor"` or `"wall"` (USDZ only, other formats ignore it) writes
 Apple's `Preliminary_AnchoringAPI` on the root: a plane anchor, `horizontal`
