@@ -64,6 +64,12 @@ pub struct Options {
     /// where the file has to be small; an export to edit keeps them apart.
     #[serde(default)]
     pub share: bool,
+    /// GLB only: positions as 16-bit integers and normals as 8-bit
+    /// (`KHR_mesh_quantization`, required), about half the geometry. For a
+    /// viewer that reads the extension, such as three.js; Scene Viewer does
+    /// not.
+    #[serde(default)]
+    pub quantize: bool,
 }
 
 /// The real surface an AR viewer looks for before it shows the product.
@@ -204,6 +210,7 @@ impl ScenePart {
             material: String::new(),
             thickness: 0.0,
             color: None,
+            engrave: None,
             metalness: None,
             roughness: None,
             opacity: None,
@@ -355,6 +362,7 @@ impl Scene {
                     material: String::new(),
                     thickness: 0.0,
                     color: None,
+                    engrave: None,
                     metalness: None,
                     roughness: None,
                     opacity: None,
@@ -652,7 +660,7 @@ pub fn write_mesh(view: &View, options: &Options) -> Result<MeshOut, String> {
         Format::Glb => vec![MeshFile {
             name: format!("{}.glb", options.name),
             mime: "model/gltf-binary",
-            data: glb::write_glb(&scene, &options.name, options.share)?,
+            data: glb::write_glb(&scene, &options.name, options.share, options.quantize)?,
         }],
         Format::Stl => vec![MeshFile {
             name: format!("{}.stl", options.name),

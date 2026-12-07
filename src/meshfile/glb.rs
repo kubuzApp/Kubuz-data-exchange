@@ -22,6 +22,10 @@
 //!   [`super::box_uvs`]) and its material the colour, normal and roughness
 //!   images (PNG or JPEG, embedded), tiled with `KHR_texture_transform`:
 //!   the two things Scene Viewer reads besides the core.
+//! - Indices are 16-bit where a mesh has fewer than 65 535 points.
+//! - With `quantize`, positions are 16-bit integers over the mesh's box and
+//!   normals 8-bit (`KHR_mesh_quantization`, required); a child node under
+//!   the part carries the mesh and the box's scale and offset.
 
 use std::collections::HashMap;
 
@@ -34,6 +38,10 @@ const ARRAY_BUFFER: u32 = 34962;
 const ELEMENT_ARRAY_BUFFER: u32 = 34963;
 const FLOAT: u32 = 5126;
 const UNSIGNED_INT: u32 = 5125;
+const UNSIGNED_SHORT: u32 = 5123;
+const SHORT: u32 = 5122;
+const BYTE: u32 = 5120;
+const QUANTIZED: &str = "KHR_mesh_quantization";
 
 /// The root node's matrix, column by column: x stays, y = z, z = −y, × 0.001.
 const ROOT: [f64; 16] = [
@@ -45,6 +53,7 @@ const ROOT: [f64; 16] = [
 
 #[derive(Default)]
 struct Builder {
+    quantize: bool,
     bin: Vec<u8>,
     views: Vec<Value>,
     accessors: Vec<Value>,
@@ -58,6 +67,8 @@ struct Geometry {
     normal: Option<usize>,
     uv: Option<usize>,
     indices: usize,
+    /// A quantized mesh's scale and offset per axis (mm per step, mm).
+    dequantize: Option<(P3, P3)>,
 }
 
 impl Builder {
@@ -74,6 +85,72 @@ impl Builder {
             "target": target,
         }));
         self.views.len() - 1
+    }
+
+    fn strided(&mut self, bytes: &[u8], stride: usize) -> usize {
+        let view = self.view(bytes, ARRAY_BUFFER);
+        self.views[view]["byteStride"] = json!(stride);
+        view
+    }
+
+    /// Positions as 16-bit integers over their box, padded to 8 bytes, and
+    /// the scale and offset that turn them back into millimetres.
+    fn quantized_positions(&mut self, values: &[P3]) -> (usize, (P3, P3)) {
+        let mut min = [f64::INFINITY; 3];
+        let mut max = [f64::NEG_INFINITY; 3];
+        for v in values {
+            for k in 0..3 {
+                min[k] = min[k].min(v[k]);
+                max[k] = max[k].max(v[k]);
+            }
+        }
+        // One step for all three axes: a node scale that differs per axis would bend the normals.
+        let extent = (0..3).map(|k| max[k] - min[k]).fold(0.0, f64::max);
+        let step = [(extent / 65534.0).max(1e-9); 3];
+        let offset = [0, 1, 2].map(|k| min[k] + 32767.0 * step[k]);
+        let mut bytes = Vec::with_capacity(values.len() * 8);
+        let mut qmin = [i16::MAX; 3];
+        let mut qmax = [i16::MIN; 3];
+        for v in values {
+            for k in 0..3 {
+                let q = ((v[k] - min[k]) / step[k]).round().clamp(0.0, 65534.0) as i32 - 32767;
+                let q = q as i16;
+                qmin[k] = qmin[k].min(q);
+                qmax[k] = qmax[k].max(q);
+                bytes.extend_from_slice(&q.to_le_bytes());
+            }
+            bytes.extend_from_slice(&0i16.to_le_bytes());
+        }
+        let view = self.strided(&bytes, 8);
+        self.accessors.push(json!({
+            "bufferView": view,
+            "componentType": SHORT,
+            "count": values.len(),
+            "type": "VEC3",
+            "min": qmin,
+            "max": qmax,
+        }));
+        (self.accessors.len() - 1, (step, offset))
+    }
+
+    /// Unit normals as normalized 8-bit integers, padded to 4 bytes.
+    fn quantized_normals(&mut self, values: &[P3]) -> usize {
+        let mut bytes = Vec::with_capacity(values.len() * 4);
+        for v in values {
+            for x in v {
+                bytes.push(((x * 127.0).round().clamp(-127.0, 127.0) as i8) as u8);
+            }
+            bytes.push(0);
+        }
+        let view = self.strided(&bytes, 4);
+        self.accessors.push(json!({
+            "bufferView": view,
+            "componentType": BYTE,
+            "normalized": true,
+            "count": values.len(),
+            "type": "VEC3",
+        }));
+        self.accessors.len() - 1
     }
 
     fn vec3(&mut self, values: &[P3], bounds: bool) -> usize {
@@ -140,19 +217,35 @@ impl Builder {
         uvs: Option<&[[f64; 2]]>,
         triangles: &[[u32; 3]],
     ) -> Geometry {
-        let position = self.vec3(positions, true);
-        let normal = (!normals.is_empty()).then(|| self.vec3(normals, false));
+        let (position, dequantize) = if self.quantize && !positions.is_empty() {
+            let (accessor, transform) = self.quantized_positions(positions);
+            (accessor, Some(transform))
+        } else {
+            (self.vec3(positions, true), None)
+        };
+        let normal = (!normals.is_empty()).then(|| {
+            if self.quantize {
+                self.quantized_normals(normals)
+            } else {
+                self.vec3(normals, false)
+            }
+        });
         let uv = uvs.map(|uvs| self.vec2(uvs));
-        let mut bytes = Vec::with_capacity(triangles.len() * 12);
+        let short = positions.len() < 65535;
+        let mut bytes = Vec::with_capacity(triangles.len() * if short { 6 } else { 12 });
         for t in triangles {
-            for i in t {
-                bytes.extend_from_slice(&i.to_le_bytes());
+            for &i in t {
+                if short {
+                    bytes.extend_from_slice(&(i as u16).to_le_bytes());
+                } else {
+                    bytes.extend_from_slice(&i.to_le_bytes());
+                }
             }
         }
         let view = self.view(&bytes, ELEMENT_ARRAY_BUFFER);
         self.accessors.push(json!({
             "bufferView": view,
-            "componentType": UNSIGNED_INT,
+            "componentType": if short { UNSIGNED_SHORT } else { UNSIGNED_INT },
             "count": triangles.len() * 3,
             "type": "SCALAR",
         }));
@@ -161,6 +254,7 @@ impl Builder {
             normal,
             uv,
             indices: self.accessors.len() - 1,
+            dequantize,
         }
     }
 
@@ -217,8 +311,16 @@ fn is_identity(m: [P3; 3], t: P3) -> bool {
         && (0..3).all(|i| (0..3).all(|j| (m[i][j] - IDENTITY[i][j]).abs() < 1e-12))
 }
 
-pub fn write_glb(scene: &Scene, name: &str, share: bool) -> Result<Vec<u8>, String> {
-    let mut b = Builder::default();
+pub fn write_glb(
+    scene: &Scene,
+    name: &str,
+    share: bool,
+    quantize: bool,
+) -> Result<Vec<u8>, String> {
+    let mut b = Builder {
+        quantize,
+        ..Builder::default()
+    };
     let mut images: Vec<Value> = Vec::new();
     let mut textures: Vec<Value> = Vec::new();
     let mut texture_of = |b: &mut Builder, image: &SceneImage, sampler: usize| -> usize {
@@ -317,6 +419,7 @@ pub fn write_glb(scene: &Scene, name: &str, share: bool) -> Result<Vec<u8>, Stri
     let mut uvs_of: HashMap<usize, Vec<[f64; 2]>> = HashMap::new();
     // The mesh of a solid and look: its uvs follow from the two.
     let mut shared: HashMap<(usize, usize), usize> = HashMap::new();
+    let mut dequantize_of: HashMap<usize, (P3, P3)> = HashMap::new();
     for part in &scene.parts {
         let look = &scene.materials[part.material];
         let uvs = if look.cutout.is_some() {
@@ -345,6 +448,9 @@ pub fn write_glb(scene: &Scene, name: &str, share: bool) -> Result<Vec<u8>, Stri
                     let m = &scene.meshes[part.mesh];
                     let geometry = b.geometry(&m.positions, &m.normals, uvs, &m.triangles);
                     let mesh = b.mesh(&part.name, geometry, part.material);
+                    if let Some(d) = geometry.dequantize {
+                        dequantize_of.insert(mesh, d);
+                    }
                     shared.insert(key, mesh);
                     mesh
                 }
@@ -353,11 +459,11 @@ pub fn write_glb(scene: &Scene, name: &str, share: bool) -> Result<Vec<u8>, Stri
         } else {
             let (p, n, t) = baked(&scene.meshes[part.mesh], part);
             let geometry = b.geometry(&p, &n, uvs, &t);
-            (
-                b.mesh(&part.name, geometry, part.material),
-                IDENTITY,
-                part.position,
-            )
+            let mesh = b.mesh(&part.name, geometry, part.material);
+            if let Some(d) = geometry.dequantize {
+                dequantize_of.insert(mesh, d);
+            }
+            (mesh, IDENTITY, part.position)
         };
 
         let mut extras = json!({ "partId": part.id });
@@ -367,12 +473,23 @@ pub fn write_glb(scene: &Scene, name: &str, share: bool) -> Result<Vec<u8>, Stri
         if part.thickness > 0.0 {
             extras["thickness"] = json!(part.thickness);
         }
-        let mut node = json!({ "name": part.name, "mesh": mesh, "extras": extras });
+        let mut node = json!({ "name": part.name, "extras": extras });
         if !is_identity(matrix, position) {
             node["matrix"] = json!(node_matrix(matrix, position));
         }
-        nodes.push(node);
-        let index = nodes.len() - 1;
+        let index = match dequantize_of.get(&mesh) {
+            None => {
+                node["mesh"] = json!(mesh);
+                nodes.push(node);
+                nodes.len() - 1
+            }
+            Some(&(step, offset)) => {
+                nodes.push(json!({ "mesh": mesh, "scale": step, "translation": offset }));
+                node["children"] = json!([nodes.len() - 1]);
+                nodes.push(node);
+                nodes.len() - 1
+            }
+        };
 
         // A group of one part is that part: no node of its own.
         let group = part
@@ -419,6 +536,15 @@ pub fn write_glb(scene: &Scene, name: &str, share: bool) -> Result<Vec<u8>, Stri
         if scene.materials.iter().any(|m| m.texture.is_some()) {
             doc["extensionsUsed"] = json!(["KHR_texture_transform"]);
         }
+    }
+    if !dequantize_of.is_empty() {
+        let mut used = doc["extensionsUsed"]
+            .as_array()
+            .cloned()
+            .unwrap_or_default();
+        used.push(json!(QUANTIZED));
+        doc["extensionsUsed"] = json!(used);
+        doc["extensionsRequired"] = json!([QUANTIZED]);
     }
     let mut text = serde_json::to_vec(&doc).map_err(|e| e.to_string())?;
     while !text.len().is_multiple_of(4) {

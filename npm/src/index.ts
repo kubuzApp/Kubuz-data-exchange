@@ -46,6 +46,8 @@ export type DxfFile = {
   quantity: number;
   bends: DxfBend[];
   mills: DxfMill[];
+  /** Whether the ENGRAVE layer holds the part's marking (see `exportDxf`). */
+  engraved: boolean;
   dxf: string;
 };
 
@@ -88,6 +90,8 @@ export type DrawingMeta = {
    * A part without a flat pattern is drawn as its solid there instead of being skipped.
    */
   profile?: 'workshop' | 'approval';
+  /** The approval drawing's sizes (0.21.0): the product's own dimensions in the view's frame, in place of the overall sizes, runs and bays. */
+  dimensions?: CustomerDimension[];
 };
 
 export type DrawingDimension = {
@@ -275,10 +279,11 @@ export type DrawingAssembly = {
  * `count× pitch (=total)` from the first centre), from one upright centre
  * to the next (`bay`, `first` = the left centre) or a bay's floor or level
  * to its next level (`level`, `first` = where it starts, `pitch` = the
- * bay's left upright centre). */
+ * bay's left upright centre), or one of the product's own sizes
+ * (`customer`, 0.21.0, `aligned` when slanted in its view). */
 export type DrawingArrangementDimension = {
-  kind: "overall" | "run" | "bay" | "level";
-  axis: "x" | "y" | "z";
+  kind: "overall" | "run" | "bay" | "level" | "customer";
+  axis: "x" | "y" | "z" | "aligned";
   view: "front" | "top" | "left";
   text: string;
   value: number;
@@ -303,6 +308,8 @@ export type DrawingArrangement = {
    * `arrangement`) or `guessed` (the parts' proportions). Missing when the
    * sheet has no bays. */
   bays?: "view" | "guessed";
+  /** The product's own sizes the sheet could not draw (0.21.0). */
+  dimensionsLeftOut?: number;
 };
 
 /** A part's place in a cabinet's or a rack's layout, set on a view part
@@ -362,6 +369,13 @@ export type MeshOptions = {
    * turned for it.
    */
   anchoring?: "floor" | "wall";
+  /** GLB and USDZ: parts of the same solid and look, only turned or moved, share one mesh (for AR). */
+  share?: boolean;
+  /**
+   * GLB only: 16-bit positions and 8-bit normals (`KHR_mesh_quantization`,
+   * required), about half the geometry. For three.js; not for Scene Viewer.
+   */
+  quantize?: boolean;
 };
 
 /** One written file; `data` is base64. OBJ gives two: the `.obj` and its `.mtl`. */
@@ -429,8 +443,12 @@ export async function exportStep(
 /**
  * Write DXF flat patterns from a flat exact-geometry view (`exactGeometry`
  * with `folded` false): one file per distinct sheet blank, with the outline
- * and holes on the CUT layer and the bend lines on the BEND layer; the
- * ENGRAVE layer is declared and empty, and no text is written. Each bend's
+ * and holes on the CUT layer and the bend lines on the BEND layer. A part
+ * with `engrave` (digits, `.`, `-`, `A`-`Z`) gets that marking on the
+ * ENGRAVE layer as single-stroke lines, on solid metal clear of every cut,
+ * mill and bend zone, near the middle of the blank (6, 4 or 2.5 mm high,
+ * none when nothing fits; `engraved` says which); the first part of a blank
+ * decides. No TEXT entity is written. Each bend's
  * direction, angle and inside radius come back in `bends`. Parts that share
  * a blank share a file; `partIds` lists them. A part with no flat pattern
  * (a folded solid, a bar, a mesh) is listed under `skipped` with the reason.
@@ -515,4 +533,20 @@ export async function exportMesh(
   const text = typeof view === "string" ? view : JSON.stringify(view);
   const mod = await initDataExchange(init);
   return JSON.parse(mod.exportMesh(text, JSON.stringify(options))) as MeshResult;
+}
+
+/** A linear or chain size as the configurator draws it, in the view's frame (mm, z up). */
+export interface CustomerDimension {
+  /** The measured points in order: two for a linear size, more for a chain. */
+  points: [number, number, number][];
+  /** The unit measuring direction. */
+  direction: [number, number, number];
+  /** The unit direction from the points toward the dimension line. */
+  normal: [number, number, number];
+  /** One value per segment, mm. */
+  values: number[];
+  /** Decimals on the value; none: to a tenth. */
+  decimals?: number;
+  /** A symbol before the value (`R`, `Ø`). */
+  prefix?: string;
 }

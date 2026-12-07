@@ -138,16 +138,20 @@ fn glb_mirrored_mesh_stays_outward() {
             [0, 1, 2].map(|k| s[k] + p(i)[k] / n as f64)
         });
         let mut outward = 0;
-        for t in idx.chunks(12) {
+        assert_eq!(
+            doc["accessors"][prim["indices"].as_u64().unwrap() as usize]["componentType"],
+            5123
+        );
+        for t in idx.chunks(6) {
             let [a, b, cc] = [0, 1, 2]
-                .map(|k| p(u32::from_le_bytes(t[k * 4..k * 4 + 4].try_into().unwrap()) as usize));
+                .map(|k| p(u16::from_le_bytes(t[k * 2..k * 2 + 2].try_into().unwrap()) as usize));
             let nrm = super::facet_normal(&[a, b, cc]);
             let to = [0, 1, 2].map(|k| a[k] - c[k]);
             if nrm[0] * to[0] + nrm[1] * to[1] + nrm[2] * to[2] > 0.0 {
                 outward += 1;
             }
         }
-        assert_eq!(outward, idx.len() / 12, "{}", mesh["name"]);
+        assert_eq!(outward, idx.len() / 6, "{}", mesh["name"]);
     }
 }
 
@@ -495,4 +499,73 @@ fn share_keeps_a_scaled_mesh_whole_and_shared() {
     assert!((scaled[0].as_f64().unwrap() - 0.1).abs() < 1e-12);
     let (_, layer) = usdz_layer(&run_shared(&v, "usdz").files[0].data);
     assert_eq!(layer.matches("prepend references").count(), 2);
+}
+
+#[test]
+fn glb_quantized_points_come_back_within_a_step() {
+    let view = three_cubes();
+    let options = json!({ "format": "glb", "name": "cubes", "lang": "nl", "quantize": true });
+    let out = write_mesh_json(&view.to_string(), &options.to_string()).expect("written");
+    let plain = run(&view, "glb");
+    let data = &out.files[0].data;
+    let (doc, _) = glb_json(data);
+    let (plain_head, _) = glb_json(&plain.files[0].data);
+    assert!(
+        doc["buffers"][0]["byteLength"].as_u64() < plain_head["buffers"][0]["byteLength"].as_u64()
+    );
+    assert_eq!(doc["extensionsRequired"], json!(["KHR_mesh_quantization"]));
+    let (plain_doc, _) = glb_json(&plain.files[0].data);
+    let bin = |data: &[u8], doc: &Value, accessor: usize| -> Vec<u8> {
+        let bin_at = 20 + u32::from_le_bytes(data[12..16].try_into().unwrap()) as usize + 8;
+        let a = &doc["accessors"][accessor];
+        let v = &doc["bufferViews"][a["bufferView"].as_u64().unwrap() as usize];
+        let off = bin_at + v["byteOffset"].as_u64().unwrap() as usize;
+        data[off..off + v["byteLength"].as_u64().unwrap() as usize].to_vec()
+    };
+    let nodes = doc["nodes"].as_array().unwrap();
+    let mut checked = 0;
+    for (m, mesh) in doc["meshes"].as_array().unwrap().iter().enumerate() {
+        let holder = nodes.iter().find(|n| n["mesh"] == json!(m)).unwrap();
+        let scale = holder["scale"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|x| x.as_f64().unwrap())
+            .collect::<Vec<_>>();
+        let shift = holder["translation"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|x| x.as_f64().unwrap())
+            .collect::<Vec<_>>();
+        assert!((scale[0] - scale[1]).abs() < 1e-12 && (scale[1] - scale[2]).abs() < 1e-12);
+        let prim = &mesh["primitives"][0];
+        let accessor = prim["attributes"]["POSITION"].as_u64().unwrap() as usize;
+        assert_eq!(doc["accessors"][accessor]["componentType"], 5122);
+        let q = bin(data, &doc, accessor);
+        let plain_prim = &plain_doc["meshes"][m]["primitives"][0];
+        let f = bin(
+            &plain.files[0].data,
+            &plain_doc,
+            plain_prim["attributes"]["POSITION"].as_u64().unwrap() as usize,
+        );
+        for i in 0..f.len() / 12 {
+            for k in 0..3 {
+                let want = f64::from(f32::from_le_bytes(
+                    f[i * 12 + k * 4..i * 12 + k * 4 + 4].try_into().unwrap(),
+                ));
+                let got = f64::from(i16::from_le_bytes(
+                    q[i * 8 + k * 2..i * 8 + k * 2 + 2].try_into().unwrap(),
+                )) * scale[k]
+                    + shift[k];
+                assert!((want - got).abs() <= scale[k], "{want} vs {got}");
+                checked += 1;
+            }
+        }
+        if let Some(normal) = prim["attributes"]["NORMAL"].as_u64() {
+            assert_eq!(doc["accessors"][normal as usize]["componentType"], 5120);
+            assert_eq!(doc["accessors"][normal as usize]["normalized"], true);
+        }
+    }
+    assert!(checked > 0);
 }

@@ -11,6 +11,7 @@
 use serde::Serialize;
 
 use super::bays::{self, Bays};
+use super::customer_dims::{self as cd, Side};
 use super::dims::{self, D};
 use super::iso::{Dir, Iso, Scene};
 use super::lists::{self, Row};
@@ -77,6 +78,10 @@ pub struct ArrangementReport {
     /// when the sheet has no bays.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub bays: Option<String>,
+    /// The product's own dimensions the sheet could not draw (0.21.0):
+    /// malformed, or measured along a direction no view shows whole.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub dimensions_left_out: Option<usize>,
 }
 
 /// A run of one position's parts at one pitch along an axis.
@@ -412,7 +417,13 @@ pub fn sheet(
     plan: &Plan,
 ) -> ArrangementReport {
     let paper = Paper::A3;
-    let flights = &plan.flights;
+    // The product's own sizes on an approval drawing say it all: no
+    // stair chains then.
+    let flights: &[stair::Flight] = if meta.is_approval() && !meta.dimensions.is_empty() {
+        &[]
+    } else {
+        &plan.flights
+    };
     // Treads numbered on through the flights, bottom to top.
     let first_no: Vec<usize> = flights
         .iter()
@@ -446,36 +457,69 @@ pub fn sheet(
     let going_f = rise_fl + rise_fr;
     let going_l = rise_ll + rise_lr;
     let (lx, ly, lz) = (ext[3] - ext[0], ext[4] - ext[1], ext[5] - ext[2]);
-    let nx = plan.runs.iter().filter(|r| r.axis == 0).count() as f64;
-    let ny = plan.runs.iter().filter(|r| r.axis == 1).count() as f64;
-    let nz = plan.runs.iter().filter(|r| r.axis == 2).count() as f64;
+    // The product's own sizes take the place of the overall sizes, the
+    // runs and the bays.
+    let (custom, left_out) = if meta.is_approval() && !meta.dimensions.is_empty() {
+        cd::place(&meta.dimensions)
+    } else {
+        (Vec::new(), 0)
+    };
+    let custom_on = !custom.is_empty();
+    let runs: &[Run] = if custom_on { &[] } else { &plan.runs };
+    let bays_shown = plan.bays.as_ref().filter(|_| !custom_on);
+    let nx = runs.iter().filter(|r| r.axis == 0).count() as f64;
+    let ny = runs.iter().filter(|r| r.axis == 1).count() as f64;
+    let nz = runs.iter().filter(|r| r.axis == 2).count() as f64;
     // Paper space around the views: the label and the x runs above the
     // front view, the z runs and the height left of it, the length under
     // the top view, the y runs and the width under the left view.
     // A run row's text reaches dims::H + 1,5 above its line.
-    let nb = if plan.bays.is_some() { 1.0 } else { 0.0 };
-    let above = if nx + nb > 0.0 {
-        (nx + nb) * ROW + 2.0 + 2.0 * (dims::H + 1.5) + 1.0
+    let nb = if bays_shown.is_some() { 1.0 } else { 0.0 };
+    let nu = (nx + nb + cd::rows(&custom, Side::FrontUp)).max(cd::rows(&custom, Side::LeftUp));
+    let above = if nu > 0.0 {
+        nu * ROW + 2.0 + 2.0 * (dims::H + 1.5) + 1.0
     } else {
         0.0
     };
     // The levels of the first bay stand left of the front view, those of
     // the last bay right of it; only the bays between keep theirs inside.
-    let leveled: Vec<usize> = plan
-        .bays
+    let leveled: Vec<usize> = bays_shown
         .iter()
         .flat_map(|b| b.bays.iter().enumerate())
         .filter(|(_, bay)| !bay.levels.is_empty())
         .map(|(i, _)| i)
         .collect();
-    let n_bays = plan.bays.as_ref().map_or(0, |b| b.bays.len());
+    let n_bays = bays_shown.map_or(0, |b| b.bays.len());
     let levels_left = leveled.contains(&0);
     let levels_right = n_bays > 1 && leveled.contains(&(n_bays - 1));
     let nl = if levels_left { 1.0 } else { 0.0 };
-    let left_of = (nz + nl + rise_fl + 1.0) * ROW + 4.0;
-    let below_top = (1.0 + going_l) * ROW + 4.0;
-    let below_left = (ny + going_l + 1.0) * ROW + 4.0;
-    let right_of = rise_lr * ROW + if rise_lr > 0.0 { 2.0 } else { 0.0 };
+    // A product size's end value that does not fit goes beyond its end too.
+    let custom_w = custom
+        .iter()
+        .flat_map(|p| p.texts.iter())
+        .map(|t| font::width(t, dims::H) + dims::ARROW_L + 3.0)
+        .fold(0.0, f64::max);
+    let (left_of, below_top, below_left, right) = if custom_on {
+        let n = |side| cd::rows(&custom, side);
+        let lr = n(Side::LeftRight);
+        (
+            n(Side::FrontLeft).max(n(Side::TopLeft)) * ROW + 4.0 + custom_w,
+            n(Side::TopDown) * ROW + 4.0,
+            n(Side::LeftDown) * ROW + 4.0,
+            if lr > 0.0 {
+                lr * ROW + 4.0 + custom_w
+            } else {
+                0.0
+            },
+        )
+    } else {
+        (
+            (nz + nl + rise_fl + 1.0) * ROW + 4.0,
+            (1.0 + going_l) * ROW + 4.0,
+            (ny + going_l + 1.0) * ROW + 4.0,
+            rise_lr * ROW + if rise_lr > 0.0 { 2.0 } else { 0.0 },
+        )
+    };
     let top = area[3];
     let (aw, ah) = (area[2] - area[0], top - area[1]);
     // A chain's end value that does not fit its piece is written beyond
@@ -498,27 +542,30 @@ pub fn sheet(
         font::width(&text::mm(v), dims::H) + dims::ARROW_L + 1.5 + 1.5
     };
     let reach = |axis: usize, first: bool| {
-        plan.runs
-            .iter()
+        runs.iter()
             .filter(|r| r.axis == axis)
             .map(|r| end_w(r, first))
             .fold(0.0, f64::max)
     };
-    let gap_h = GAP.max(reach(1, true)).max(reach(0, false))
+    // Rows of product sizes that stand in a gap between two views.
+    let in_gap = |n: f64| if n > 0.0 { n * ROW + 4.0 } else { 0.0 };
+    let gap_h = GAP.max(reach(1, true)).max(reach(0, false)).max(custom_w)
         + if levels_right { ROW + 4.0 } else { 0.0 }
+        + in_gap(cd::rows(&custom, Side::FrontRight) + cd::rows(&custom, Side::LeftLeft))
         + (rise_fr + rise_ll) * ROW;
     // A bay's first level, from the floor, is often too short for its
     // value, which then stands under the floor line.
-    let floor_w = plan
-        .bays
+    let floor_w = bays_shown
         .iter()
         .flat_map(|b| &b.bays)
         .filter_map(|b| b.levels.first())
         .map(|z| font::width(&text::mm(z - ext[2]), dims::H) + dims::ARROW_L + 3.0)
         .fold(0.0, f64::max);
-    let gap_v = GAP.max(reach(2, true).max(floor_w) + 2.5) + going_f * ROW;
+    let gap_v = GAP.max(reach(2, true).max(floor_w) + 2.5).max(custom_w)
+        + in_gap(cd::rows(&custom, Side::FrontDown) + cd::rows(&custom, Side::TopUp))
+        + going_f * ROW;
     let fits = |s: f64| {
-        let w = left_of + lx * s + gap_h + ly * s + right_of + 4.0;
+        let w = left_of + lx * s + gap_h + ly * s + right + 4.0;
         let h = above + lz * s + (gap_v + ly * s + below_top).max(below_left) + 1.0;
         w <= aw && h <= ah
     };
@@ -528,7 +575,7 @@ pub fn sheet(
         .find(|&s| fits(s))
         .unwrap_or(0.01);
     let scale_text = text::scale(s);
-    let w = left_of + lx * s + gap_h + ly * s + right_of + 4.0;
+    let w = left_of + lx * s + gap_h + ly * s + right + 4.0;
     let h = above + lz * s + (gap_v + ly * s + below_top).max(below_left) + 1.0;
     // The white that is left goes in three: before the views, between
     // them and after them, so the views spread over the sheet.
@@ -607,116 +654,181 @@ pub fn sheet(
             first: None,
         }
     };
-    // Length under the top view, width under the left view, height left
-    // of the front view (outermost).
-    dimensions.push(overall(
-        &mut c,
-        0,
-        tp(ext[0], ext[1]),
-        tp(ext[3], ext[1]),
-        [0.0, -1.0],
-        -(ty0 - ROW * 1.0 - 2.0),
-    ));
-    dimensions.push(overall(
-        &mut c,
-        1,
-        lp(ext[4], ext[2]),
-        lp(ext[1], ext[2]),
-        [0.0, -1.0],
-        -(fy0 - (ny + going_l + 1.0) * ROW - 2.0),
-    ));
-    dimensions.push(overall(
-        &mut c,
-        2,
-        fp(ext[0], ext[2]),
-        fp(ext[0], ext[5]),
-        [-1.0, 0.0],
-        -(fx0 - (nz + nl + rise_fl + 1.0) * ROW - 2.0),
-    ));
-    // The runs, one row each, inside the overall dimension.
-    let (mut kx, mut ky, mut kz) = (0.0, 0.0, 0.0);
-    for r in &plan.runs {
-        let t = run_text(r);
-        let (pieces, v, level, view): (Vec<(P2, P2, String)>, P2, f64, &str) = match r.axis {
-            0 => {
-                kx += 1.0;
-                (
-                    vec![
-                        (
-                            fp(ext[0], ext[5]),
-                            fp(r.first, r.edge),
-                            text::mm(r.first - ext[0]),
-                        ),
-                        (fp(r.first, r.edge), fp(r.last, r.edge_last), t.clone()),
-                        (
-                            fp(r.last, r.edge_last),
-                            fp(ext[3], ext[5]),
-                            text::mm(ext[3] - r.last),
-                        ),
-                    ],
-                    [0.0, 1.0],
-                    fy1 + kx * ROW + 2.0,
-                    "front",
-                )
-            }
-            1 => {
-                ky += 1.0;
-                (
-                    vec![
-                        (
-                            lp(ext[4], ext[2]),
-                            lp(r.last, r.edge_last),
-                            text::mm(ext[4] - r.last),
-                        ),
-                        (lp(r.last, r.edge_last), lp(r.first, r.edge), t.clone()),
-                        (
-                            lp(r.first, r.edge),
-                            lp(ext[1], ext[2]),
-                            text::mm(r.first - ext[1]),
-                        ),
-                    ],
-                    [0.0, -1.0],
-                    -(fy0 - ky * ROW - 2.0),
-                    "left",
-                )
-            }
-            _ => {
-                kz += 1.0;
-                (
-                    vec![
-                        (
-                            fp(ext[0], ext[2]),
-                            fp(r.edge, r.first),
-                            text::mm(r.first - ext[2]),
-                        ),
-                        (fp(r.edge, r.first), fp(r.edge, r.last), t.clone()),
-                        (
-                            fp(r.edge, r.last),
-                            fp(ext[0], ext[5]),
-                            text::mm(ext[5] - r.last),
-                        ),
-                    ],
-                    [-1.0, 0.0],
-                    -(fx0 - kz * ROW - 2.0),
-                    "front",
-                )
-            }
+    if custom_on {
+        let boxes_of = |side: Side| match side.view() {
+            Dir::Front => boxes[0],
+            Dir::Top => boxes[1],
+            _ => boxes[2],
         };
-        chain(&mut c, &pieces, v, level);
-        dimensions.push(DimReport {
-            kind: "run".into(),
-            axis: ["x", "y", "z"][r.axis].into(),
-            view: view.into(),
-            text: t,
-            value: r.last - r.first,
-            pos: Some(r.pos),
-            count: Some(r.count),
-            pitch: Some(r.pitch),
-            first: Some(r.first),
-        });
+        for p in &custom {
+            let to_paper = |q: &[f64; 3]| match p.side.view() {
+                Dir::Front => fp(q[0], q[2]),
+                Dir::Top => tp(q[0], q[1]),
+                _ => lp(q[1], q[2]),
+            };
+            let pieces: Vec<(P2, P2, String)> = p
+                .points
+                .windows(2)
+                .zip(&p.texts)
+                .map(|(w, t)| (to_paper(&w[0]), to_paper(&w[1]), t.clone()))
+                .collect();
+            let v = cd::toward(p);
+            let bx = boxes_of(p.side);
+            let corners = [
+                [bx[0], bx[1]],
+                [bx[2], bx[1]],
+                [bx[0], bx[3]],
+                [bx[2], bx[3]],
+            ];
+            // Clear of the view for a size along a paper axis, clear of its
+            // own points for a slanted one, and never behind a point.
+            let dot = |q: &P2| q[0] * v[0] + q[1] * v[1];
+            let own = pieces
+                .iter()
+                .flat_map(|(a, b, _)| [dot(a), dot(b)])
+                .fold(f64::MIN, f64::max);
+            let base = if v == p.side.out() {
+                corners.iter().map(dot).fold(own, f64::max)
+            } else {
+                own
+            };
+            let level = base + p.row as f64 * ROW + 2.0;
+            chain(&mut c, &pieces, v, level);
+            let a = p.along;
+            let axis = if a[0].abs() > 0.999 || a[1].abs() > 0.999 {
+                match (p.side.view(), a[0].abs() > a[1].abs()) {
+                    (Dir::Left, true) => "y",
+                    (_, true) => "x",
+                    (Dir::Top, false) => "y",
+                    (_, false) => "z",
+                }
+            } else {
+                "aligned"
+            };
+            dimensions.push(DimReport {
+                kind: "customer".into(),
+                axis: axis.into(),
+                view: p.side.view().name().into(),
+                text: p.texts.join(" + "),
+                value: p.values.iter().sum(),
+                pos: None,
+                count: None,
+                pitch: None,
+                first: None,
+            });
+        }
+    } else {
+        // Length under the top view, width under the left view, height left
+        // of the front view (outermost).
+        dimensions.push(overall(
+            &mut c,
+            0,
+            tp(ext[0], ext[1]),
+            tp(ext[3], ext[1]),
+            [0.0, -1.0],
+            -(ty0 - ROW * 1.0 - 2.0),
+        ));
+        dimensions.push(overall(
+            &mut c,
+            1,
+            lp(ext[4], ext[2]),
+            lp(ext[1], ext[2]),
+            [0.0, -1.0],
+            -(fy0 - (ny + going_l + 1.0) * ROW - 2.0),
+        ));
+        dimensions.push(overall(
+            &mut c,
+            2,
+            fp(ext[0], ext[2]),
+            fp(ext[0], ext[5]),
+            [-1.0, 0.0],
+            -(fx0 - (nz + nl + rise_fl + 1.0) * ROW - 2.0),
+        ));
+        // The runs, one row each, inside the overall dimension.
+        let (mut kx, mut ky, mut kz) = (0.0, 0.0, 0.0);
+        for r in &plan.runs {
+            let t = run_text(r);
+            let (pieces, v, level, view): (Vec<(P2, P2, String)>, P2, f64, &str) = match r.axis {
+                0 => {
+                    kx += 1.0;
+                    (
+                        vec![
+                            (
+                                fp(ext[0], ext[5]),
+                                fp(r.first, r.edge),
+                                text::mm(r.first - ext[0]),
+                            ),
+                            (fp(r.first, r.edge), fp(r.last, r.edge_last), t.clone()),
+                            (
+                                fp(r.last, r.edge_last),
+                                fp(ext[3], ext[5]),
+                                text::mm(ext[3] - r.last),
+                            ),
+                        ],
+                        [0.0, 1.0],
+                        fy1 + kx * ROW + 2.0,
+                        "front",
+                    )
+                }
+                1 => {
+                    ky += 1.0;
+                    (
+                        vec![
+                            (
+                                lp(ext[4], ext[2]),
+                                lp(r.last, r.edge_last),
+                                text::mm(ext[4] - r.last),
+                            ),
+                            (lp(r.last, r.edge_last), lp(r.first, r.edge), t.clone()),
+                            (
+                                lp(r.first, r.edge),
+                                lp(ext[1], ext[2]),
+                                text::mm(r.first - ext[1]),
+                            ),
+                        ],
+                        [0.0, -1.0],
+                        -(fy0 - ky * ROW - 2.0),
+                        "left",
+                    )
+                }
+                _ => {
+                    kz += 1.0;
+                    (
+                        vec![
+                            (
+                                fp(ext[0], ext[2]),
+                                fp(r.edge, r.first),
+                                text::mm(r.first - ext[2]),
+                            ),
+                            (fp(r.edge, r.first), fp(r.edge, r.last), t.clone()),
+                            (
+                                fp(r.edge, r.last),
+                                fp(ext[0], ext[5]),
+                                text::mm(ext[5] - r.last),
+                            ),
+                        ],
+                        [-1.0, 0.0],
+                        -(fx0 - kz * ROW - 2.0),
+                        "front",
+                    )
+                }
+            };
+            chain(&mut c, &pieces, v, level);
+            dimensions.push(DimReport {
+                kind: "run".into(),
+                axis: ["x", "y", "z"][r.axis].into(),
+                view: view.into(),
+                text: t,
+                value: r.last - r.first,
+                pos: Some(r.pos),
+                count: Some(r.count),
+                pitch: Some(r.pitch),
+                first: Some(r.first),
+            });
+        }
     }
 
-    if let Some(b) = &plan.bays {
+    if let Some(b) = bays_shown {
         // The upright centres, chained above the runs.
         let pieces: Vec<(P2, P2, String)> = b
             .centres
@@ -887,6 +999,7 @@ pub fn sheet(
         extents: ext,
         views,
         dimensions,
-        bays: plan.bays.as_ref().map(|b| b.source.name().to_string()),
+        bays: bays_shown.map(|b| b.source.name().to_string()),
+        dimensions_left_out: (left_out > 0).then_some(left_out),
     }
 }

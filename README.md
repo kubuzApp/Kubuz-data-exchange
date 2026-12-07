@@ -89,9 +89,17 @@ with no text, so nothing in the file can be taken for a cut:
 |---|---|
 | `CUT` | The outline and every hole, as `LINE`, `ARC` and `CIRCLE` entities. |
 | `BEND` | One dashed `LINE` down the middle of each bend zone. |
-| `ENGRAVE` | Declared for markings; empty until the kernel has some. |
+| `ENGRAVE` | The part's marking (`parts[].engrave`), as single-stroke `LINE`s. Empty when the part has none. |
 | `MILL` | The opening of each pocket, blind hole and countersink milled from the outer skin (the side the file shows). Not cut. |
 | `MILL_BACK` | The same for mills from the inner skin, dashed. Not cut. |
+
+A part with `engrave` (a part number such as `02.1`: digits, `.`, `-` and
+`A`-`Z`, other characters left out) gets it on `ENGRAVE` in a single-stroke
+font: 6, 4 or 2.5 mm high, the largest that fits, at least 3 mm from every
+cut, hole and mill and outside every bend zone, as near the middle of the
+blank as it can, read from the outer skin. When nothing fits, the file has
+no marking and `engraved` is false. Parts that share a blank share a file,
+so the first part's `engrave` decides.
 
 A countersunk through hole cuts its bore on `CUT` and has its countersink's
 circle on a mill layer. Each file's `mills` lists, in the order of their
@@ -449,6 +457,23 @@ above 80 moving units, or when it would show fewer rows than the
 assembly; `lists` names it `exploded` and `assemblies` reports its
 balloons.
 
+The product's own sizes (0.21.0): `meta.dimensions` lists the dimensions
+the configurator shows the customer, in the view's frame (mm, z up), each
+`{ points, direction, normal, values, decimals?, prefix? }`: the measured
+points in order (two for a linear size, more for a chain), the unit
+measuring direction, the unit direction toward the dimension line, one
+value per segment as the configurator measured it, the decimals (none: to
+a tenth) and a symbol before the value (`R`, `Ø`). On the approval
+drawing they take the place of the overall sizes, the runs and the bays.
+Each goes in the view that shows its direction at full length (between
+equals the one that also shows its normal; front, top, left), above or
+left of the front view, under or left of the top view, under or right of
+the left view, the shortest nearest the view (ISO 129-1); a slanted size
+is drawn square to itself. One that no view shows whole, or that is
+malformed, is left out and counted in `arrangement.dimensionsLeftOut`.
+`arrangement.dimensions` reports each as `kind: "customer"`. The workshop
+dossier ignores them.
+
 A flat view carries every sheet part as its blank. A bent sheet is
 folded from its bend lines, but a rolled shell (a transition) or a bent
 tube has none, and its blank alone would be drawn unrolled or straight.
@@ -475,7 +500,7 @@ In Rust: `kubuz_data_exchange::write_drawings_json(&view_json, &meta_json)`.
 
 ## Mesh files: GLB, STL, OBJ, USDZ
 
-`exportMesh(view, { format, name, lang, anchoring, share })` writes a 3D model to look at,
+`exportMesh(view, { format, name, lang, anchoring, share, quantize })` writes a 3D model to look at,
 render or print, from the same view the STEP writer reads, but from triangles:
 a part's solid must be `mesh` (the kernel's viewer triangles, or a bought
 part's). A B-rep solid has no triangles and is left out under `skipped`.
@@ -538,6 +563,14 @@ mesh once under an abstract `class Scope "Prototypes"` below the root and gives
 each part's `Geometry` a `prepend references` to it. Mirrored or scaled parts
 keep their own baked mesh. Without it (the default) every part has its own mesh,
 to animate or edit each one.
+
+`quantize: true` (GLB only, 0.21.0) halves the geometry for a viewer that reads
+`KHR_mesh_quantization`, such as three.js: positions are 16-bit integers over the
+mesh's box (one step for all three axes, so the normals stay true), normals 8-bit,
+and a child node under the part carries the mesh with the step as `scale` and the
+box as `translation`. The extension is required, so Scene Viewer, which reads only
+`KHR_texture_transform` and `KHR_materials_unlit`, gets the file without it. Since
+0.21.0 every GLB writes 16-bit indices where a mesh has fewer than 65 535 points.
 
 `anchoring: "floor"` or `"wall"` (USDZ only, other formats ignore it) writes
 Apple's `Preliminary_AnchoringAPI` on the root: a plane anchor, `horizontal`
