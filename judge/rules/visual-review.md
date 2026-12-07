@@ -33,6 +33,13 @@ asking, and without being misled?
   under `new_rules`; it becomes a rule only when Dennis agrees.
   Do not invent new rules for taste; only for what would bother Dennis
   or the workshop.
+- Before you call a saw angle wrong, work it out. Two members that meet
+  in a mitre are each cut at half the angle between them: a handrail at
+  slope a on a vertical post meets it at 90 - a at the top end and 90 + a
+  at the bottom, so the cuts are (90 - a) / 2 and (90 + a) / 2 to the
+  length (stair at 33,4°: 28,3° and 61,7°). Only a member that runs
+  parallel to the slope and ends square on a plumb or level line (a raking
+  bar, a stringer end) is cut at the slope itself.
 - Prices are not part of the dossier; never judge or mention them.
 
 ## What to write
