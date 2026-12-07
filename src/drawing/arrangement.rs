@@ -339,7 +339,7 @@ pub fn sheet(
     // the top view, the y runs and the width under the left view.
     // A run row's text reaches dims::H + 1,5 above its line.
     let nb = if bays_shown.is_some() { 1.0 } else { 0.0 };
-    let nu = nx + nb + cd::rows(&custom, Side::FrontUp);
+    let nu = (nx + nb + cd::rows(&custom, Side::FrontUp)).max(cd::rows(&custom, Side::LeftUp));
     let above = if nu > 0.0 {
         nu * ROW + 2.0 + 2.0 * (dims::H + 1.5) + 1.0
     } else {
@@ -411,8 +411,11 @@ pub fn sheet(
             .map(|r| end_w(r, first))
             .fold(0.0, f64::max)
     };
+    // Rows of product sizes that stand in a gap between two views.
+    let in_gap = |n: f64| if n > 0.0 { n * ROW + 4.0 } else { 0.0 };
     let gap_h = GAP.max(reach(1, true)).max(reach(0, false)).max(custom_w)
-        + if levels_right { ROW + 4.0 } else { 0.0 };
+        + if levels_right { ROW + 4.0 } else { 0.0 }
+        + in_gap(cd::rows(&custom, Side::FrontRight) + cd::rows(&custom, Side::LeftLeft));
     // A bay's first level, from the floor, is often too short for its
     // value, which then stands under the floor line.
     let floor_w = bays_shown
@@ -421,7 +424,8 @@ pub fn sheet(
         .filter_map(|b| b.levels.first())
         .map(|z| font::width(&text::mm(z - ext[2]), dims::H) + dims::ARROW_L + 3.0)
         .fold(0.0, f64::max);
-    let gap_v = GAP.max(reach(2, true).max(floor_w) + 2.5).max(custom_w);
+    let gap_v = GAP.max(reach(2, true).max(floor_w) + 2.5).max(custom_w)
+        + in_gap(cd::rows(&custom, Side::FrontDown) + cd::rows(&custom, Side::TopUp));
     let fits = |s: f64| {
         let w = left_of + lx * s + gap_h + ly * s + right + 4.0;
         let h = above + lz * s + (gap_v + ly * s + below_top).max(below_left) + 1.0;
