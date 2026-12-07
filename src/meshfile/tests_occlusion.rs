@@ -62,7 +62,10 @@ fn glb_lays_the_occlusion_map_on_texcoord_1_shared_or_not() {
         for mesh in doc["meshes"].as_array().unwrap() {
             let attributes = &mesh["primitives"][0]["attributes"];
             assert!(attributes["TEXCOORD_1"].is_u64());
-            assert!(attributes.get("TEXCOORD_0").is_none());
+            assert_eq!(
+                attributes["TEXCOORD_0"], attributes["TEXCOORD_1"],
+                "uv sets are numbered without gaps"
+            );
         }
         let meshes = doc["meshes"].as_array().unwrap().len();
         assert_eq!(meshes, if share { 1 } else { 2 });
