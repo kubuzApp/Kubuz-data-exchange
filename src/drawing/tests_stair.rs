@@ -263,3 +263,17 @@ fn a_blind_hole_is_located_and_called_out_with_its_depth() {
         lo.callouts.iter().map(|c| &c.text).collect::<Vec<_>>()
     );
 }
+
+#[test]
+fn a_run_that_doubles_back_along_its_chord_keeps_its_far_end() {
+    let run = [
+        [-12.0, 12.0],
+        [12.0, -12.0],
+        [15.0, -15.0],
+        [12.0, -12.0],
+        [-12.0, 12.0],
+        [-15.0, 15.0],
+    ];
+    let t = super::project::thin(&run, 0.04);
+    assert!(t.iter().any(|p| (p[0] - 15.0).abs() < 1e-9), "{t:?}");
+}

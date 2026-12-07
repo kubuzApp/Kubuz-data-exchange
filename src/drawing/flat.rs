@@ -1078,7 +1078,18 @@ pub fn sheet(
             io[0] + iso.bbox[2] * ss,
             io[1] + iso.bbox[3] * ss,
         ];
-        c.text_centred((bbox[0] + bbox[2]) / 2.0, bbox[3] + 2.0, 4.0, &title);
+        // Over the picture's highest point, so a slanted picture keeps its
+        // scale beside it, not over the empty corner of its box.
+        let top = iso
+            .polylines
+            .iter()
+            .flatten()
+            .map(|q| [io[0] + q[0] * ss, io[1] + q[1] * ss])
+            .max_by(|a, b| a[1].total_cmp(&b[1]))
+            .map_or((bbox[0] + bbox[2]) / 2.0, |q| q[0]);
+        let half = crate::pdf::font::width(&title, 4.0) / 2.0;
+        let x = top.clamp(bbox[0] + half, (bbox[2] - half).max(bbox[0] + half));
+        c.text_centred(x, bbox[3] + 2.0, 4.0, &title);
         iso_report = Some(IsoReport {
             scale: text::scale(ss),
             scale_factor: ss,

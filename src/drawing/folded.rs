@@ -2812,7 +2812,26 @@ pub fn sheet(
             } else {
                 String::new()
             };
-            c.text([o[0], o[1] - 2.0 - 3.5], 3.5, 0.0, &title);
+            // Under the picture's lowest point, so a slanted picture keeps
+            // its scale beside it, not in the empty corner of its box.
+            let low = view
+                .proj
+                .visible
+                .iter()
+                .flat_map(|sg| {
+                    let (a, b) = super::features::ends(sg);
+                    [a, b]
+                })
+                .map(|pt| pm(shift(pt)))
+                .min_by(|a, b| a[1].total_cmp(&b[1]))
+                .unwrap_or(o);
+            let tw = font::width(&title, 3.5);
+            c.text(
+                [(low[0] - tw / 2.0).max(o[0]), low[1] - 2.0 - 3.5],
+                3.5,
+                0.0,
+                &title,
+            );
             view_reports.push(ViewReport {
                 name: Place::Iso.name(),
                 r: view.proj.basis.r,

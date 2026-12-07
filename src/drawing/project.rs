@@ -634,10 +634,13 @@ pub fn thin(pts: &[P2], eps: f64) -> Vec<P2> {
     let l = (d[0] * d[0] + d[1] * d[1]).sqrt();
     let mut worst = (0.0, 0);
     for (i, p) in pts.iter().enumerate().skip(1).take(pts.len() - 2) {
+        // To the chord as a segment, not a line: a run that doubles back
+        // past its ends along the chord keeps its far points.
         let dist = if l < 1e-12 {
             dist2(*p, a)
         } else {
-            ((p[0] - a[0]) * d[1] - (p[1] - a[1]) * d[0]).abs() / l
+            let t = (((p[0] - a[0]) * d[0] + (p[1] - a[1]) * d[1]) / (l * l)).clamp(0.0, 1.0);
+            dist2(*p, [a[0] + d[0] * t, a[1] + d[1] * t])
         };
         if dist > worst.0 {
             worst = (dist, i);
