@@ -63,7 +63,7 @@ let file = kubuz_data_exchange::write_step_json(&view_json, "worktable")?;
 
 ### DXF flat patterns
 
-The flat view (`exactGeometry(json, false)`) gives each sheet as its blank,
+The flat view (`exactGeometry(json, undefined, false)`; the second argument is the kernel options) gives each sheet as its blank,
 with the kernel's bend lines. `exportDxf` writes one DXF per distinct blank:
 
 ```ts
