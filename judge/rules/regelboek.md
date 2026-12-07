@@ -44,6 +44,7 @@ Hoe een ronde loopt: [`LOOP.md`](LOOP.md).
 | M06 | Gelijke kenmerken worden geteld: 4 × R3 op een vierkante buis, niet 3 × R3. | visueel | 2026-11-27 |
 | M07 | Gatposities mogen coördinaten zijn (één lijntje met de maat); het nulpunt staat één keer aangeduid met het open cirkeltje van ISO 129-1. | visueel | 2026-12-03 |
 | M08 | Alleen aanzichten die iets tonen: geen hulpaanzicht van een smal randje zonder kenmerk. Een gatenpatroon wordt in het aanzicht getoond waar het in ligt. | visueel | 2026-12-03 |
+| M09 | Maatteksten raken elkaar niet en er loopt geen lijn door een maattekst. | auto | 2026-12-07 |
 
 ## Profielen en buizen
 
@@ -61,6 +62,10 @@ Hoe een ronde loopt: [`LOOP.md`](LOOP.md).
 | S01 | Identieke stukken (zelfde geometrie, op 0,01 mm) krijgen één tekening met het opgetelde aantal. Een spiegelbeeld blijft een eigen positie. | auto | 2026-12-07 |
 | S02 | Deelsamenstellingen met dezelfde naam staan op één blad. | auto | 2026-12-07 |
 | S03 | Op een tekening van één enkel stuk staat geen ballon. | auto | 2026-11-27 |
+| S04 | Aankoopdelen (roosters, roostertreden en andere gekochte stukken) krijgen een positienummer en staan in de stuklijst als aankoopdeel, maar krijgen geen lasertekening en staan niet in de laserlijst. | auto | 2026-12-07 |
+| S05 | Elke positie in de stuklijst heeft een gewicht, profielen ook. Het voorblad en de titelhoek van de samenstelling geven het totaalgewicht. | auto | 2026-12-07 |
+| S06 | Titelhoek, stuklijst en aanzichten geven voor een stuk dezelfde sectie en maat, en een profiel altijd met zijn wanddikte. | visueel | 2026-12-07 |
+| S07 | Een klein stuk uit plaat (kapje, eindplaat) wordt getekend en vermeld als plaatdeel met zijn dikte, nooit als schijf van een staaf. | visueel | 2026-12-07 |
 
 ## Samenstelling
 
@@ -82,13 +87,5 @@ Hoe een ronde loopt: [`LOOP.md`](LOOP.md).
 - Review 27 november 2026 (buisblad, samenstellingstekening, stuklijst balustrade): Notion "Plan: tekeningendossier verbeteren".
 - Review 3 december 2026 (stuklijsten in de hoeken, groter tekenen, titelhoek, gaten aan hun kant, perspectief, vloerniveau, poort en deur dicht, zaaghoeken, ` × `, verwijslijnen op 15°, sleutelbeeld).
 - Review 7 december 2026, ronde 3 en 4 (tabellen tegen de kader, identieke stukken, complement van de zaaghoek, streep-punt-assen, zwarte buitenranden, profielen uniform, titelhoek samenstelling, trap volgens DIN 18065).
+- Review 7 december 2026, na de proefronde van de nakijker (aankoopdelen, gewicht per positie, sectie overal gelijk, kleine plaatdelen, maatteksten vrij).
 - Conventies van oktober 2026 (maatstijl, kettingmaten, doorsnedes, gatenpatronen volgens ISO 129-1).
-## Voorstellen, wachten op Dennis
-
-Fouten die de visuele nakijker vond en die nog door geen regel gedekt zijn (proefronde 7 december 2026 op de trap). Ze worden pas een regel als Dennis ze goedkeurt; tot dan meldt de nakijker ze als `X00`.
-
-- Aankoopdelen (roosters, roostertreden) krijgen geen lasertekening en staan niet in de laserlijst; de stuklijst noemt ze als aankoopdeel.
-- Elke positie in de stuklijst heeft een gewicht, profielen ook; voorblad en titelhoek van de samenstelling geven het totaal.
-- Titelhoek, stuklijst en aanzichten geven dezelfde sectie en maat voor een stuk, en een profiel altijd met wanddikte.
-- Een klein stuk uit plaat (kapje, eindplaat) wordt getekend en vermeld als plaatdeel met dikte, nooit als schijf van een staaf.
-- Maatteksten raken elkaar niet en er loopt geen lijn door.

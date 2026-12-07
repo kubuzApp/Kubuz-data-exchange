@@ -91,12 +91,14 @@ def page_kind(label):
 
 
 class Span:
-    __slots__ = ("text", "x0", "y0", "x1", "y1", "h")
+    __slots__ = ("text", "x0", "y0", "x1", "y1", "h", "upright", "slanted")
 
-    def __init__(self, text, bbox, size):
+    def __init__(self, text, bbox, size, direction=(1.0, 0.0)):
         self.text = text.strip()
         self.x0, self.y0, self.x1, self.y1 = (v * PT for v in bbox)
         self.h = size * PT
+        self.upright = abs(direction[0]) >= abs(direction[1])
+        self.slanted = min(abs(direction[0]), abs(direction[1])) > 0.05
 
     @property
     def cx(self):
@@ -134,11 +136,16 @@ class Page:
             for line in b.get("lines", []):
                 for s in line["spans"]:
                     if s["text"].strip():
-                        self.spans.append(Span(s["text"], s["bbox"], s["size"]))
+                        self.spans.append(Span(s["text"], s["bbox"], s["size"], line.get("dir", (1.0, 0.0))))
         self.strokes = []
         self.circles = []
+        self.white = []
         self.frame = None
         for d in page.get_drawings():
+            fill = d.get("fill")
+            if fill and sum(fill) > 2.9 and d.get("type") in ("f", "fs"):
+                r = d["rect"]
+                self.white.append((r.x0 * PT, r.y0 * PT, r.x1 * PT, r.y1 * PT))
             if d.get("type") not in ("s", "fs"):
                 continue
             width = (d.get("width") or 0) * PT
@@ -772,6 +779,163 @@ def r_t01(doc, pages):
     return out
 
 
+BOUGHT = re.compile(r"^\S*(rooster|grating|caillebotis)", re.I)
+BOUGHT_MARK = re.compile(r"aankoop|bought|achat|koopdeel", re.I)
+KG_HEAD = ("kg",)
+
+
+def table_rows(p):
+    """Rows of a parts list or laser list: a position number under the
+    `Pos` heading, then the rest of the row by x. Returns dicts with pos,
+    text, the spans and the kg cell (or None). Total rows are left out."""
+    heads = [s for s in p.spans if s.text.strip() in ("Pos", "Pos.", "Item", "Rep.") and not p.in_title_block(s.cx, s.cy)]
+    rows = []
+    for head in heads:
+        kg = [s for s in p.spans if s.text.strip() in KG_HEAD and abs(s.y0 - head.y0) < 8 and s.x0 > head.x1]
+        kg_x1 = max((s.x1 for s in kg), default=None)
+        cells = sorted(
+            (s for s in p.spans if s.y0 > head.y1 and not p.in_title_block(s.cx, s.cy) and s.x0 >= head.x0 - 3 and (kg_x1 is None or s.x0 <= kg_x1 + 3)),
+            key=lambda s: s.cy,
+        )
+        lines = []
+        for s in cells:
+            if lines and s.cy - lines[-1][0].cy < 1.5:
+                lines[-1].append(s)
+            else:
+                lines.append([s])
+        for ss in lines:
+            ss.sort(key=lambda s: s.x0)
+            first = ss[0]
+            if not (first.text.strip().isdigit() and abs(first.x0 - head.x0) < 4):
+                continue
+            text = " ".join(t.text.strip() for t in ss[1:] if t.text.strip())
+            if re.search(r"\b(Totaal|Total)\b", text):
+                continue
+            cell = None
+            if kg_x1 is not None:
+                cell = next((t for t in ss if abs(t.x1 - kg_x1) < 1.5 and NUMBER.match(t.text.strip())), None)
+            rows.append({"pos": int(first.text), "text": text, "spans": ss, "kg": cell, "box": (first.x0, first.y0, ss[-1].x1, first.y1)})
+    return rows
+
+
+def row_name(text):
+    """The Benaming of a row: the text after the quantity."""
+    m = re.match(r"^\d+\s+(.*)$", text)
+    return m.group(1) if m else text
+
+
+def r_s04(doc, pages):
+    out = []
+    bought = {}
+    for p in pages:
+        if p.kind not in ("bom", "assembly"):
+            continue
+        for r in table_rows(p):
+            name = row_name(r["text"])
+            if BOUGHT.search(name):
+                bought[r["pos"]] = name
+                if not BOUGHT_MARK.search(r["text"]):
+                    out.append((p, f"pos {r['pos']} '{name[:40]}' is een aankoopdeel maar staat er niet als aankoopdeel", [r["box"]]))
+    for p in pages:
+        if p.kind == "laser":
+            for r in table_rows(p):
+                name = row_name(r["text"])
+                if BOUGHT.search(name):
+                    out.append((p, f"aankoopdeel in de laserlijst: pos {r['pos']} '{name[:40]}'", [r["box"]]))
+        elif p.kind == "part":
+            m = re.search(r"(\d+)", p.label)
+            if m and int(m.group(1)) in bought:
+                out.append((p, f"lasertekening van een aankoopdeel ('{bought[int(m.group(1))][:40]}')"))
+    return out
+
+
+def r_s05(doc, pages):
+    out = []
+    for p in pages:
+        if p.kind in ("bom", "assembly"):
+            if p.kind == "assembly" and not any(s.text.strip() in KG_HEAD for s in p.spans):
+                continue
+            miss = [r for r in table_rows(p) if r["kg"] is None and not BOUGHT.search(row_name(r["text"]))]
+            if miss:
+                out.append((p, "positie(s) zonder gewicht: " + ", ".join(str(r["pos"]) for r in miss[:12]) + (" …" if len(miss) > 12 else ""), [r["box"] for r in miss]))
+        if p.kind in ("cover", "assembly"):
+            w = p.fields.get("weight", "")
+            if not re.search(r"\d", w):
+                out.append((p, f"geen totaalgewicht in de titelhoek ('{w}')"))
+        if p.kind == "cover":
+            bare = [s.text for s in p.drawing_spans() if re.match(r"^\d+ (stuks|pieces|pièces)$", s.text.strip())]
+            if bare:
+                out.append((p, "materiaalgroep zonder gewicht op het voorblad: " + ", ".join(bare[:4])))
+    return out
+
+
+def seg_hits_box(a, b, box):
+    """Liang-Barsky: does the segment a-b pass through the box."""
+    x0, y0, x1, y1 = box
+    dx, dy = b[0] - a[0], b[1] - a[1]
+    t0, t1 = 0.0, 1.0
+    for pv, qv in ((-dx, a[0] - x0), (dx, x1 - a[0]), (-dy, a[1] - y0), (dy, y1 - a[1])):
+        if abs(pv) < 1e-12:
+            if qv < 0:
+                return False
+            continue
+        t = qv / pv
+        if pv < 0:
+            t0 = max(t0, t)
+        else:
+            t1 = min(t1, t)
+        if t0 > t1:
+            return False
+    return True
+
+
+DIM_TEXT = re.compile(r"\d")
+
+
+def r_m09(doc, pages):
+    out = []
+    for p in pages:
+        if p.kind not in ("part", "assembly", "subassembly", "arrangement") or p.title_block is None:
+            continue
+        tabs = tables(p)
+        kb = key_box(p)
+        texts = []
+        for s in p.drawing_spans():
+            t = s.text.strip()
+            if not DIM_TEXT.search(t) or s.slanted or in_box((s.cx, s.cy), kb) or any(in_box((s.cx, s.cy), b, 0.5) for b in tabs):
+                continue
+            if any(math.dist((s.cx, s.cy), c[:2]) < c[2] for c in p.circles if 2.5 <= c[2] <= 7.0):
+                continue
+            w, h = s.x1 - s.x0, s.y1 - s.y0
+            # Glyph core: the span box less its leading and side bearing.
+            if s.upright:
+                core = (s.x0 + 0.25, s.y0 + h * 0.3, s.x1 - 0.25, s.y1 - h * 0.3)
+            else:
+                core = (s.x0 + w * 0.3, s.y0 + 0.25, s.x1 - w * 0.3, s.y1 - 0.25)
+            masked = any(b[0] <= core[0] and b[1] <= core[1] and b[2] >= core[2] and b[3] >= core[3] for b in p.white)
+            if core[2] > core[0] and core[3] > core[1] and not masked:
+                texts.append((s, core))
+        touch, cross, marks = [], [], []
+        for i, (s, c) in enumerate(texts):
+            for t, d in texts[i + 1 :]:
+                if c[0] < d[2] and d[0] < c[2] and c[1] < d[3] and d[1] < c[3]:
+                    touch.append(f"'{s.text.strip()}' en '{t.text.strip()}'")
+                    marks.append((min(c[0], d[0]), min(c[1], d[1]), max(c[2], d[2]), max(c[3], d[3])))
+        for s in view_strokes(p, tabs):
+            if s.grey > 0.7 or s.length() < 1.0:
+                continue
+            for t, c in texts:
+                if seg_hits_box(s.a, s.b, c):
+                    cross.append(f"'{t.text.strip()}'")
+                    marks.append(c)
+                    break
+        if touch:
+            out.append((p, "maatteksten raken elkaar: " + ", ".join(sorted(set(touch))[:5]), marks))
+        if cross:
+            out.append((p, "lijn door maattekst: " + ", ".join(sorted(set(cross))[:6]), marks))
+    return out
+
+
 RULES = {
     "K01": r_k01,
     "K02": r_k02,
@@ -785,11 +949,14 @@ RULES = {
     "M01": r_m01,
     "M02": r_m02,
     "M03": r_m03,
+    "M09": r_m09,
     "P01": r_p01,
     "P02": r_p02,
     "S01": r_s01,
     "S02": r_s02,
     "S03": r_s03,
+    "S04": r_s04,
+    "S05": r_s05,
     "A01": r_a01,
     "T01": r_t01,
 }
@@ -830,7 +997,7 @@ def draw_marks(path, findings, out_dir, dpi=110):
                 if len(m) == 4 and (abs(m[0] - m[2]) < 1e-6 or abs(m[1] - m[3]) < 1e-6 or True):
                     a = pymupdf.Point(m[0] / PT, m[1] / PT)
                     b = pymupdf.Point(m[2] / PT, m[3] / PT)
-                    if f["rule"] in ("K05", "K06", "K07"):
+                    if f["rule"] in ("K05", "K06", "K07", "S04", "S05", "M09"):
                         page.draw_rect(pymupdf.Rect(a, b), color=red, width=1.5)
                     else:
                         page.draw_line(a, b, color=red, width=2.5)
