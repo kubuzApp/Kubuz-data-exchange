@@ -779,7 +779,7 @@ def r_t01(doc, pages):
     return out
 
 
-BOUGHT = re.compile(r"^\S*(rooster|grating|caillebotis)", re.I)
+BOUGHT = re.compile(r"^(\S*(rooster|grating|caillebotis)|(glas(ruit|plaat|paneel)?|glass|verre|beton\w*|concrete|béton)\b)", re.I)
 BRANDS = re.compile(r"\b(locinox|staco|d\+d|dorma|hettich|blum|fapim|sapa)\b", re.I)
 
 
