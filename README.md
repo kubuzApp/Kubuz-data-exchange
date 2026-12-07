@@ -101,6 +101,29 @@ blank as it can, read from the outer skin. When nothing fits, the file has
 no marking and `engraved` is false. Parts that share a blank share a file,
 so the first part's `engrave` decides.
 
+### Bend sequence
+
+Each file with bends carries `bendPlan`, a proposed bend sequence for the
+press brake in the view's `pressBrake` (a generic brake when absent; see
+`PressBrake` in the npm types). It is a proposal, not a press programme:
+
+1. Per bend, the die nearest V = 8 × t whose shoulders both flanges still
+   rest on at the end of the stroke (flange from the bend's centre line at
+   least `V / 2 / cos(fold / 2)`), holes closer than 2 × t to the tangent
+   line, a bend longer than the bed and no straight edge for the back gauge.
+2. When every bend runs parallel (L, U, Z, hat, rims), an order: bends on
+   one line with the same fold are one stroke, outer strokes first, then
+   the one that keeps the sheet the same side up. Each stroke is checked
+   in the part's cross-section against the punch, the upper beam, the die
+   and the lower beam at a third, two thirds and the end of the stroke; a
+   dead end steps back.
+3. Bends in two directions (trays, boxes): step 1 only, status `manual`.
+
+`status` is `planned`, `manual` or `blocked`; `steps` list the strokes
+(`bends`, `angleDeg`, `direction`, `die`, `turn` when the sheet is turned
+over); `findings` carry a fixed `code` with its numbers. The drawing's bend
+table and the bend list show each bend's step.
+
 A countersunk through hole cuts its bore on `CUT` and has its countersink's
 circle on a mill layer. Each file's `mills` lists, in the order of their
 outlines, the mill's `id`, `entry` (`outer` or `inner`), `through`, `depth`
@@ -293,7 +316,7 @@ stands next to the view and the coordinates are written past it.
 **Bars, tubes and sections** (every skin face a plane holding one
 direction or a cylinder about it: a flat bar, a square or round bar, a
 hollow section, an angle, a channel, cut square or on a mitre) all get the
-same sheet (`bar.rs`, 0.23.0): the bar lies along the sheet, seen where
+same sheet (`bar.rs`, 0.25.0): the bar lies along the sheet, seen where
 its mitres show their true angle (a second view when they lie in other
 planes), with the length over the long points, the saw angle against the
 length and against square at each cut, the holes from the left end and the
@@ -391,7 +414,7 @@ back; the dossier has bookmarks and page labels (`Voorblad`, `Pos 1`,
 `Pos 2`, …), and it is small: about 20 KB for the font and 1 to 3 KB a
 sheet, fully vector.
 
-**Stairs** (`stair.rs`, 0.23.0): three or more flat parts of one position
+**Stairs** (`stair.rs`, 0.25.0): three or more flat parts of one position
 whose centres climb by one step (the same rise and going each time) are a
 flight; a dog-leg stair is one position cut where the step changes, and a
 steel tray under a wooden tread gives way to the tread. Per DIN 18065 the
@@ -408,7 +431,7 @@ the rise chains and in the remarks. The remarks say each
 flight in words: treads, rise, going, pitch, the step length 2 × rise +
 going and the tread size.
 
-**Bought parts and weights** (0.23.0): a view part with `"bought": true`
+**Bought parts and weights** (0.25.0): a view part with `"bought": true`
 (a grating, a stock tread) is ordered, not made. It keeps its row in the
 parts list, with `Aankoop` in the material column and its size as ordered,
 longest side first, but it gets no sheet, no line in the laser list and
@@ -670,6 +693,19 @@ gets the plain look. `alphaCutoff` (0..1, with a colour map, so a PNG with alpha
 cuts away where the colour map's alpha is under it: GLB `alphaMode: MASK`, that
 `alphaCutoff` and double sided; USDZ the colour texture's `outputs:a` into
 `opacity` with that `opacityThreshold`.
+
+A solid may carry `occlusion` (0.24.0): ambient occlusion baked where the solid
+stands, a grey PNG or JPEG (white is open), laid on `mesh.uvs1` (a second 0..1
+coordinate per vertex, `v` counting down as in glTF). GLB writes it as the
+material's `occlusionTexture` on `TEXCOORD_1` (clamped, no mipmaps; a mesh without
+other uvs carries the same accessor as `TEXCOORD_0` too, since glTF numbers uv
+sets without gaps, 0.24.1); USDZ as
+`primvars:st1` and a `UsdUVTexture` read through a `UsdPrimvarReader_float2`
+whose `varname` is written out as `"st1"`, its `outputs:r` into the preview
+surface's `occlusion`. It works beside a tiling or uv texture set and a cutout.
+A solid with an occlusion map but no `uvs1` for every vertex is written without
+it and listed under `skipped` as `<solid> occlusion`. Each such solid gets a
+material of its own; `share` still shares the mesh among its parts.
 
 `share: true` (GLB and USDZ, 0.20.0) keeps the file small for AR: parts of the
 same solid and look that are only turned or moved (a row of equal tubes, bolts,

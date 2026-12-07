@@ -66,6 +66,7 @@ struct Geometry {
     position: usize,
     normal: Option<usize>,
     uv: Option<usize>,
+    uv1: Option<usize>,
     indices: usize,
     /// A quantized mesh's scale and offset per axis (mm per step, mm).
     dequantize: Option<(P3, P3)>,
@@ -215,6 +216,7 @@ impl Builder {
         positions: &[P3],
         normals: &[P3],
         uvs: Option<&[[f64; 2]]>,
+        uvs1: Option<&[[f64; 2]]>,
         triangles: &[[u32; 3]],
     ) -> Geometry {
         let (position, dequantize) = if self.quantize && !positions.is_empty() {
@@ -231,6 +233,7 @@ impl Builder {
             }
         });
         let uv = uvs.map(|uvs| self.vec2(uvs));
+        let uv1 = uvs1.map(|uvs| self.vec2(uvs));
         let short = positions.len() < 65535;
         let mut bytes = Vec::with_capacity(triangles.len() * if short { 6 } else { 12 });
         for t in triangles {
@@ -253,6 +256,7 @@ impl Builder {
             position,
             normal,
             uv,
+            uv1,
             indices: self.accessors.len() - 1,
             dequantize,
         }
@@ -265,6 +269,13 @@ impl Builder {
         }
         if let Some(uv) = g.uv {
             attributes["TEXCOORD_0"] = json!(uv);
+        }
+        if let Some(uv) = g.uv1 {
+            // glTF numbers uv sets without gaps: a mesh with only the occlusion uvs carries them as set 0 too.
+            if g.uv.is_none() {
+                attributes["TEXCOORD_0"] = json!(uv);
+            }
+            attributes["TEXCOORD_1"] = json!(uv);
         }
         self.meshes.push(json!({
             "name": name,
@@ -354,6 +365,19 @@ pub fn write_glb(
         })
         .collect();
 
+    let occlusion_textures: Vec<Option<usize>> = scene
+        .occlusions
+        .iter()
+        .enumerate()
+        .map(|(o, image)| {
+            scene
+                .materials
+                .iter()
+                .any(|m| m.occlusion == Some(o))
+                .then(|| texture_of(&mut b, image, 1))
+        })
+        .collect();
+
     let materials: Vec<Value> = scene
         .materials
         .iter()
@@ -379,6 +403,9 @@ pub fn write_glb(
                 material["doubleSided"] = json!(true);
             } else if m.opacity < 1.0 {
                 material["alphaMode"] = json!("BLEND");
+            }
+            if let Some(index) = m.occlusion.and_then(|o| occlusion_textures[o]) {
+                material["occlusionTexture"] = json!({ "index": index, "texCoord": 1 });
             }
             if let Some(t) = m.texture {
                 let set = &scene.textures[t];
@@ -450,13 +477,21 @@ pub fn write_glb(
             })
         };
         let uvs = uvs.as_deref();
+        let uvs1: Option<Vec<[f64; 2]>> = look.occlusion.map(|_| {
+            scene.meshes[part.mesh]
+                .uvs1
+                .iter()
+                .map(|uv| [uv[0], -uv[1]])
+                .collect()
+        });
+        let uvs1 = uvs1.as_deref();
         let (mesh, matrix, position) = if part.keeps_mesh(share) {
             let key = (part.mesh, part.material);
             let mesh = match shared.get(&key) {
                 Some(&mesh) if share => mesh,
                 _ => {
                     let m = &scene.meshes[part.mesh];
-                    let geometry = b.geometry(&m.positions, &m.normals, uvs, &m.triangles);
+                    let geometry = b.geometry(&m.positions, &m.normals, uvs, uvs1, &m.triangles);
                     let mesh = b.mesh(&part.name, geometry, part.material);
                     if let Some(d) = geometry.dequantize {
                         dequantize_of.insert(mesh, d);
@@ -468,7 +503,7 @@ pub fn write_glb(
             (mesh, part.matrix, part.position)
         } else {
             let (p, n, t) = baked(&scene.meshes[part.mesh], part);
-            let geometry = b.geometry(&p, &n, uvs, &t);
+            let geometry = b.geometry(&p, &n, uvs, uvs1, &t);
             let mesh = b.mesh(&part.name, geometry, part.material);
             if let Some(d) = geometry.dequantize {
                 dequantize_of.insert(mesh, d);

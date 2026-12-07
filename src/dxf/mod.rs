@@ -34,6 +34,8 @@ pub struct DxfFile {
     pub mills: Vec<MillInfo>,
     /// The marking was written on the ENGRAVE layer.
     pub engraved: bool,
+    /// The proposed bend sequence, for a blank with bends.
+    pub bend_plan: Option<crate::bending::BendPlan>,
     pub dxf: String,
 }
 
@@ -102,6 +104,7 @@ impl DxfExport {
                     v
                 }).collect::<Vec<_>>(),
                 "engraved": f.engraved,
+                "bendPlan": f.bend_plan.as_ref().map(|p| p.to_json()),
                 "dxf": f.dxf,
             })).collect::<Vec<_>>(),
             "skipped": self.skipped.iter().map(|s| serde_json::json!({
@@ -121,10 +124,10 @@ pub fn write_dxf(view: &View) -> Result<DxfExport, String> {
     if view.solids.is_empty() {
         return Err("view has no solids".into());
     }
-    let parts: Vec<(String, String, bool, f64, Option<String>)> = if view.parts.is_empty() {
+    let parts: Vec<(String, String, bool, f64, Option<String>, f64)> = if view.parts.is_empty() {
         view.solids
             .iter()
-            .map(|s| (s.id.clone(), s.id.clone(), false, 1.0, None))
+            .map(|s| (s.id.clone(), s.id.clone(), false, 1.0, None, 0.0))
             .collect()
     } else {
         let mut v = Vec::with_capacity(view.parts.len());
@@ -149,6 +152,7 @@ pub fn write_dxf(view: &View) -> Result<DxfExport, String> {
                 mirror,
                 scale,
                 p.engrave.clone(),
+                p.thickness * scale,
             ));
         }
         v
@@ -156,7 +160,8 @@ pub fn write_dxf(view: &View) -> Result<DxfExport, String> {
 
     let mut out = DxfExport::default();
     let mut by_blank: HashMap<(String, bool, i64), usize> = HashMap::new();
-    for (id, solid_id, mirror, scale, marking) in parts {
+    let brake = view.press_brake.clone().unwrap_or_default();
+    for (id, solid_id, mirror, scale, marking, thickness) in parts {
         let key = (solid_id.clone(), mirror, (scale * 1e9).round() as i64);
         if let Some(&i) = by_blank.get(&key) {
             out.files[i].part_ids.push(id);
@@ -198,6 +203,7 @@ pub fn write_dxf(view: &View) -> Result<DxfExport, String> {
                         })
                         .collect(),
                     engraved: !marks.is_empty(),
+                    bend_plan: crate::bending::plan(&blank, thickness, &brake),
                     dxf,
                 });
             }

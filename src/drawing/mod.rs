@@ -210,6 +210,7 @@ pub struct ListReport {
 /// bending, by material and thickness). Parts that share a solid and a
 /// pose kind share one sheet; its `partIds` say how many to make.
 pub fn write_drawings(view: &View, meta: &Meta) -> Result<DrawingsExport, String> {
+    let brake = view.press_brake.clone().unwrap_or_default();
     if view.units != "mm" {
         return Err(format!("view units are {}, only mm is drawn", view.units));
     }
@@ -711,6 +712,7 @@ pub fn write_drawings(view: &View, meta: &Meta) -> Result<DrawingsExport, String
             if let (true, Some((n, t))) = (bar::solid_round(solid), bar::plate(solid)) {
                 row.section = Some(bar::plate_label(solid, n, t, lang));
             }
+            let plan = crate::bending::plan(b, g.thickness, &brake);
             row.bends = b
                 .bends
                 .iter()
@@ -722,6 +724,7 @@ pub fn write_drawings(view: &View, meta: &Meta) -> Result<DrawingsExport, String
                     inside_radius: x.inside_radius,
                     allowance: x.allowance,
                     length: (x.b[0] - x.a[0]).hypot(x.b[1] - x.a[1]),
+                    step: plan.as_ref().and_then(|p| p.step_of(&x.id)),
                 })
                 .collect();
         } else if g.bought {
@@ -1086,6 +1089,7 @@ pub fn write_drawings(view: &View, meta: &Meta) -> Result<DrawingsExport, String
             mirror_of: merged[k].mirror_of,
             bom_page: Some(assembly_page),
             key: keys.get(k).and_then(|x| x.as_ref()),
+            brake: &brake,
         };
         let mut report = match &g.blank {
             Some(b) => flat::sheet(&mut doc, b, &info, meta, lang),

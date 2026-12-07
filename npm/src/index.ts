@@ -48,7 +48,67 @@ export type DxfFile = {
   mills: DxfMill[];
   /** Whether the ENGRAVE layer holds the part's marking (see `exportDxf`). */
   engraved: boolean;
+  /** The proposed bend sequence; null for a blank without bends. */
+  bendPlan: BendPlan | null;
   dxf: string;
+};
+
+/**
+ * The shop's press brake, in millimetres, sent as the view's `pressBrake`.
+ * Every field is optional; the defaults are a generic brake (bed 3000, dies
+ * V 6 to 80, die height 60, straight punch 120 high and 16 wide with a 60°
+ * tip, upper beam 60 wide, preferred V 8 × t within 5 to 12 × t, holes at
+ * least 2 × t from a bend's tangent line).
+ */
+export type PressBrake = {
+  bedLength?: number;
+  dies?: number[];
+  /** Die top width = V + max(dieShoulder, V). */
+  dieShoulder?: number;
+  dieHeight?: number;
+  punch?: { height?: number; width?: number; tipAngleDeg?: number };
+  beamWidth?: number;
+  vPerThickness?: number;
+  vRange?: [number, number];
+  holeDistance?: number;
+};
+
+/** One stroke of the press: the bends on one line, made together. */
+export type BendStep = {
+  nr: number;
+  bends: string[];
+  angleDeg: number;
+  direction: "up" | "down";
+  /** V opening of the die. */
+  die: number;
+  /** The sheet is turned over before this stroke. */
+  turn: boolean;
+};
+
+/**
+ * A finding on a bend (`bend` empty: on the part). Codes: `flange-too-short`
+ * (flange, needed, die), `no-die` (thickness), `longer-than-bed` (length,
+ * bed), `hole-near-bend` (distance, needed), `no-gauge-edge`,
+ * `collision-punch`, `collision-beam`, `collision-die`, `collision-table`
+ * (the stroke where every order stops), `not-parallel`, `mixed-line`,
+ * `too-many-bends`, `search-limit` (no order proposed: the bender decides).
+ */
+export type BendFinding = {
+  code: string;
+  bend: string;
+  blocking: boolean;
+  [value: string]: string | number | boolean;
+};
+
+/**
+ * A proposal, never a press programme: `planned` has a collision-free
+ * order, `manual` leaves the order to the bender (trays, boxes), `blocked`
+ * has a bend that cannot be made with this tooling.
+ */
+export type BendPlan = {
+  status: "planned" | "manual" | "blocked";
+  steps: BendStep[];
+  findings: BendFinding[];
 };
 
 export type DxfResult =
@@ -525,7 +585,9 @@ function base64ToBytes(b64: string): Uint8Array {
  * by texture (`alphaMode: MASK`, `opacityThreshold`). A set with
  * `mapping: "uv"` (0.22.0) is laid once on each solid's own `mesh.uvs`
  * (`v` down, as glTF), a prop's photo or decal, and `alphaCutoff` cuts away
- * where its colour map's alpha is under the value (leaves). An exact solid has
+ * where its colour map's alpha is under the value (leaves). A solid may carry
+ * `occlusion` (0.24.0, a grey PNG or JPEG image) on `mesh.uvs1`: GLB writes it
+ * as `occlusionTexture` on `TEXCOORD_1`, USDZ as `occlusion` read on `st1`. An exact solid has
  * no triangles and is listed under `skipped`, with the parts that use it.
  */
 export async function exportMesh(

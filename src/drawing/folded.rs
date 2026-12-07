@@ -2671,6 +2671,7 @@ pub fn sheet(
             }
             bend_reports.push(BendReport {
                 note: None,
+                step: None,
                 nr: b.nr,
                 id: b.zone.clone(),
                 angle_deg: b.angle_deg,

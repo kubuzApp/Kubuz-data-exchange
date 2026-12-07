@@ -52,6 +52,8 @@ pub struct BendRow {
     pub allowance: f64,
     /// Along the bend line.
     pub length: f64,
+    /// The stroke of the proposed bend sequence that makes it.
+    pub step: Option<usize>,
 }
 
 /// One line of the parts list: a sheet of the dossier and what the lists
@@ -737,8 +739,9 @@ pub fn bend_table(rows: &[Row], lang: Lang) -> Table {
     let cols = vec![
         col(lang.t("pos"), 10.0, true),
         col(lang.t("quantity"), 12.0, true),
-        col(lang.t("part"), 50.0, false),
+        col(lang.t("part"), 40.0, false),
         col(lang.t("bend"), 12.0, true),
+        col(lang.t("step"), 10.0, true),
         col(lang.t("angle"), 14.0, true),
         col(lang.t("direction"), 18.0, false),
         col(lang.t("inside_r"), 16.0, true),
@@ -800,6 +803,7 @@ pub fn bend_table(rows: &[Row], lang: Lang) -> Table {
                             String::new()
                         },
                         b.nr.to_string(),
+                        b.step.map_or("–".to_string(), |n| n.to_string()),
                         text::deg(b.angle_deg),
                         dir.to_string(),
                         text::mm(b.inside_radius),
