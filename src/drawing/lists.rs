@@ -486,6 +486,9 @@ fn material_line(material: &str, t: f64, lang: Lang) -> String {
 }
 
 /// The parts list, one row per sheet, with a total.
+/// The parts list's width: the A4 frame's.
+const BOM_W: f64 = 180.0;
+
 pub fn bom_table(rows: &[Row], lang: Lang) -> Table {
     let cols = vec![
         col(lang.t("pos"), 10.0, true),
@@ -557,6 +560,37 @@ pub fn bom_table(rows: &[Row], lang: Lang) -> Table {
         ],
         link: None,
     });
+    let mut cols = cols;
+    // The text columns take the width of their longest text, the name and
+    // material first: a value cut short tells the shop nothing. The table
+    // stays as wide as an A4 frame.
+    let heads: Vec<f64> = cols
+        .iter()
+        .map(|c| crate::pdf::font::width(&c.title, TEXT_H) + 2.0 * PAD + 0.5)
+        .collect();
+    let need = |i: usize, w: f64| {
+        trows
+            .iter()
+            .filter(|r| r.kind == Kind::Normal)
+            .map(|r| crate::pdf::font::width(&r.cells[i], TEXT_H) + 2.0 * PAD + 0.5)
+            .fold(heads[i], f64::max)
+            .min(w)
+    };
+    for i in [5usize, 6] {
+        cols[i].w = need(i, cols[i].w);
+    }
+    let room = BOM_W - cols.iter().map(|c| c.w).sum::<f64>();
+    let grow: Vec<f64> = [2usize, 3]
+        .iter()
+        .map(|&i| (need(i, 80.0) - cols[i].w).max(0.0))
+        .collect();
+    let total: f64 = grow.iter().sum();
+    if total > 0.0 && room > 0.0 {
+        let k = (room / total).min(1.0);
+        for (j, i) in [2usize, 3].into_iter().enumerate() {
+            cols[i].w += grow[j] * k;
+        }
+    }
     Table { cols, rows: trows }
 }
 
@@ -918,7 +952,28 @@ pub fn cover(doc: &mut Doc, page: usize, pages: usize, meta: &Meta, lang: Lang, 
         ],
         rows: Vec::new(),
     };
-    for (title, first, last) in &info.sections {
+    let room = Table::capacity(y - y0);
+    // Many sub-assembly sheets share one row, so the part sheets keep
+    // theirs: the routes need at most eight rows.
+    let mut sections: Vec<(String, usize, usize)> = info.sections.clone();
+    if sections.len() + 8 > room {
+        let prefix = format!("{} · ", lang.t("sub_assembly_title"));
+        let mut merged: Vec<(String, usize, usize)> = Vec::new();
+        for s in sections {
+            match merged.last_mut() {
+                Some(m) if m.0.starts_with(&prefix) && s.0.starts_with(&prefix) => {
+                    m.0 = lang.t("sub_assemblies").to_string();
+                    m.2 = m.2.max(s.2);
+                }
+                Some(m) if m.0 == lang.t("sub_assemblies") && s.0.starts_with(&prefix) => {
+                    m.2 = m.2.max(s.2);
+                }
+                _ => merged.push(s),
+            }
+        }
+        sections = merged;
+    }
+    for (title, first, last) in &sections {
         let pages_text = if first == last {
             format!("{}", first + 1)
         } else {
@@ -930,7 +985,6 @@ pub fn cover(doc: &mut Doc, page: usize, pages: usize, meta: &Meta, lang: Lang, 
             link: Some(*first),
         });
     }
-    let room = Table::capacity(y - y0);
     let listed = info.rows.len() <= room.saturating_sub(table.rows.len() + 1);
     if listed {
         for r in info.rows {

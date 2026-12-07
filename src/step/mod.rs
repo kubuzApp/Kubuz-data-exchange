@@ -85,6 +85,7 @@ pub fn write_step(view: &View, name: &str) -> Result<String, String> {
                 neutral: false,
                 bought: false,
                 weight: None,
+                density: None,
             })
             .collect()
     } else {

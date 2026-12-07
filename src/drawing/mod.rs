@@ -228,6 +228,14 @@ pub fn write_drawings(view: &View, meta: &Meta) -> Result<DrawingsExport, String
     {
         return Err(format!("meta.date {:?} is not YYYY-MM-DD", meta.date));
     }
+    // The model's density of a material, where the shop sets none for it.
+    let mut own = meta.clone();
+    for p in &view.parts {
+        if let Some(d) = p.density.filter(|d| *d > 0.0) {
+            own.densities.entry(p.material.clone()).or_insert(d);
+        }
+    }
+    let meta = &own;
     struct PartRef {
         id: String,
         name: String,
@@ -587,6 +595,7 @@ pub fn write_drawings(view: &View, meta: &Meta) -> Result<DrawingsExport, String
         None if !flat::metal(&g.material) => lists::Route::Other,
         None if bar::axis(&view.solids[g.solid]).is_some() => lists::Route::Bar,
         None if bar::plate(&view.solids[g.solid]).is_some() => lists::Route::Plate,
+        None if bar::solid_round(&view.solids[g.solid]) => lists::Route::Other,
         None if folded::is_folded(&view.solids[g.solid]) => lists::Route::Folded,
         None => lists::Route::Other,
         Some(_) if !flat::metal(&g.material) => lists::Route::Other,
@@ -698,6 +707,10 @@ pub fn write_drawings(view: &View, meta: &Meta) -> Result<DrawingsExport, String
             row.cut_length = Some(b.loops.iter().flatten().map(features::seg_len).sum::<f64>());
             row.area = Some(flat::net_area(&f));
             row.holes = Some(b.loops.len().saturating_sub(1));
+            let solid = &view.solids[g.solid];
+            if let (true, Some((n, t))) = (bar::solid_round(solid), bar::plate(solid)) {
+                row.section = Some(bar::plate_label(solid, n, t, lang));
+            }
             row.bends = b
                 .bends
                 .iter()
@@ -812,6 +825,7 @@ pub fn write_drawings(view: &View, meta: &Meta) -> Result<DrawingsExport, String
                 matrix,
                 position,
                 tag: pl.tag,
+                clear: flat::glass(&g.material),
             });
         }
     }
@@ -1021,7 +1035,10 @@ pub fn write_drawings(view: &View, meta: &Meta) -> Result<DrawingsExport, String
             let sub: Vec<assembly::Instance> = instances
                 .iter()
                 .filter(|i| row_class[i.row] == c)
-                .cloned()
+                .map(|i| assembly::Instance {
+                    clear: false,
+                    ..*i
+                })
                 .collect();
             let part = assembly::scene(&sub)
                 .and_then(|(sc, _, _)| sc.render(iso::Dir::Iso))
@@ -1032,7 +1049,16 @@ pub fn write_drawings(view: &View, meta: &Meta) -> Result<DrawingsExport, String
                         .iter()
                         .map(|pl| flat::thin(pl.iter().map(|q| local(*q)).collect()))
                         .collect::<Vec<_>>();
-                    (lines, local([(b[0] + b[2]) / 2.0, (b[1] + b[3]) / 2.0]))
+                    let mut at: Vec<[f64; 2]> = one
+                        .boxes
+                        .iter()
+                        .filter(|q| q[2] >= q[0])
+                        .map(|q| local([(q[0] + q[2]) / 2.0, (q[1] + q[3]) / 2.0]))
+                        .collect();
+                    if at.is_empty() {
+                        at.push(local([(b[0] + b[2]) / 2.0, (b[1] + b[3]) / 2.0]));
+                    }
+                    (lines, at)
                 });
             keys.push(part.map(|(part, at)| sheet::Key {
                 w: kw,

@@ -382,6 +382,51 @@ pub(super) fn chain(c: &mut Content, pieces: &[(P2, P2, String)], v: P2, level: 
     if !fits(n - 1) {
         beyond += font::width(&pieces[n - 1].2, dims::H) + 3.0;
     }
+    // A middle value that does not fit stands just past its piece, over a
+    // neighbour whose own value moves aside to make room: on one line, or
+    // with its total under the line.
+    let mut beside: Vec<Option<(P2, P2, bool)>> = vec![None; n];
+    let mut shifted: Vec<Option<P2>> = vec![None; n];
+    for i in 1..n.saturating_sub(1) {
+        let (a, b) = (on_line(pieces[i].0), on_line(pieces[i].1));
+        let tw = font::width(&pieces[i].2, dims::H);
+        if tw + 2.0 <= (b[0] - a[0]).hypot(b[1] - a[1]) {
+            continue;
+        }
+        let stack_w = pieces[i]
+            .2
+            .split_once(" (=")
+            .map(|(h, tl)| font::width(h, dims::H).max(font::width(&format!("(={tl}"), dims::H)));
+        for (j, from) in [(i + 1, b), (i - 1, a)] {
+            if beside[j].is_some() || shifted[j].is_some() {
+                continue;
+            }
+            let (na, nb) = (on_line(pieces[j].0), on_line(pieces[j].1));
+            let far = if (na[0] - from[0]).hypot(na[1] - from[1]) < 1e-6 {
+                nb
+            } else {
+                na
+            };
+            let len = (far[0] - from[0]).hypot(far[1] - from[1]);
+            if len < 1e-6 {
+                continue;
+            }
+            let out = [(far[0] - from[0]) / len, (far[1] - from[1]) / len];
+            let nw = font::width(&pieces[j].2, dims::H);
+            let avail = len - nw - 4.0;
+            let need = if avail >= tw + clear {
+                Some((tw, false))
+            } else {
+                stack_w.filter(|w| avail >= w + clear).map(|w| (w, true))
+            };
+            if let Some((w, stacked)) = need {
+                beside[i] = Some((from, out, stacked));
+                let k = w + clear + (len - w - clear) / 2.0;
+                shifted[j] = Some(at(from, out, k));
+                break;
+            }
+        }
+    }
     for (i, (p, q, text)) in pieces.iter().enumerate() {
         let (a, b) = (on_line(*p), on_line(*q));
         c.line(at(*p, v, dims::GAP), at(a, v, dims::EXT));
@@ -391,6 +436,50 @@ pub(super) fn chain(c: &mut Content, pieces: &[(P2, P2, String)], v: P2, level: 
         let tw = font::width(text, dims::H);
         let span = (b[0] - a[0]).hypot(b[1] - a[1]);
         let mid = [(a[0] + b[0]) / 2.0, (a[1] + b[1]) / 2.0];
+        // A run too long for its piece keeps its count and pitch above
+        // the line and puts its total under it, when each fits.
+        let split = text
+            .split_once(" (=")
+            .map(|(a, b)| (a.to_string(), format!("(={b}")));
+        if let Some((head, tail)) = split.filter(|(h, tl)| {
+            tw + 2.0 > span
+                && font::width(h, dims::H) + 2.0 <= span
+                && font::width(tl, dims::H) + 2.0 <= span
+        }) {
+            let angle = ur[1].atan2(ur[0]).to_degrees();
+            let hw = font::width(&head, dims::H);
+            c.text(
+                at(at(mid, ur, -hw / 2.0), up, TEXT_UP),
+                dims::H,
+                angle,
+                &head,
+            );
+            let lw = font::width(&tail, dims::H);
+            let below = at(at(mid, ur, -lw / 2.0), up, -(TEXT_UP + dims::H));
+            c.text(below, dims::H, angle, &tail);
+            continue;
+        }
+        if let Some((end, out, stacked)) = beside[i] {
+            let angle = ur[1].atan2(ur[0]).to_degrees();
+            let lines: Vec<(String, f64)> = match text.split_once(" (=") {
+                Some((h, tl)) if stacked => vec![
+                    (h.to_string(), TEXT_UP),
+                    (format!("(={tl}"), -(TEXT_UP + dims::H)),
+                ],
+                _ => vec![(text.clone(), TEXT_UP)],
+            };
+            for (line, off) in lines {
+                let w = font::width(&line, dims::H);
+                let s = if ur[0] * out[0] + ur[1] * out[1] > 0.0 {
+                    at(end, out, 1.5)
+                } else {
+                    at(end, out, 1.5 + w)
+                };
+                c.text(at(s, up, off), dims::H, angle, &line);
+            }
+            continue;
+        }
+        let mid = shifted[i].unwrap_or(mid);
         let start = if tw + 2.0 <= span {
             at(at(mid, ur, -tw / 2.0), up, TEXT_UP)
         } else {

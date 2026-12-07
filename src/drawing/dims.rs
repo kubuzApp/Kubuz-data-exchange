@@ -458,7 +458,12 @@ pub fn layout(f: &Features, blank_bends: &[BendLine], s: f64, lang: Lang) -> Lay
     // Above and right: holes.
     type Rows = Vec<(&'static str, Vec<Station>)>;
     let mut per_axis: Vec<(P2, P2, f64, f64, Rows, Rows)> = Vec::new();
+    // A disc says everything with its diameter.
+    let disc = matches!(f.loops.as_slice(), [lp] if matches!(lp.as_slice(), [Seg::Circle { .. }]));
     for axis in 0..2usize {
+        if disc {
+            break;
+        }
         let n: P2 = if axis == 0 { [1.0, 0.0] } else { [0.0, 1.0] };
         let e: P2 = if axis == 0 { [0.0, 1.0] } else { [1.0, 0.0] };
         let ords = if axis == 0 { &f.xs } else { &f.ys };

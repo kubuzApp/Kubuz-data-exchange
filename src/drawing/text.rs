@@ -242,6 +242,7 @@ const LABELS: &[(&str, [&str; 3])] = &[
     ("assembly", ["SAMENSTELLING", "ASSEMBLY", "ENSEMBLE"]),
     ("sub_assembly", ["DEELSAMENSTELLING", "SUB-ASSEMBLY", "SOUS-ENSEMBLE"]),
     ("sub_assembly_title", ["Deelsamenstelling", "Sub-assembly", "Sous-ensemble"]),
+    ("sub_assemblies", ["Deelsamenstellingen", "Sub-assemblies", "Sous-ensembles"]),
     ("detail_view", ["DETAIL", "DETAIL", "DÉTAIL"]),
     ("callout_sheet", ["blad {}", "sheet {}", "feuille {}"]),
     (

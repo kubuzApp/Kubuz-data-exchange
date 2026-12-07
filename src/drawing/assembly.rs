@@ -48,6 +48,8 @@ pub struct Instance<'a> {
     pub position: P3,
     /// The part's place in a cabinet's layout, from the view.
     pub tag: Option<Arrangement>,
+    /// Glass: its edges are drawn, it hides nothing behind it.
+    pub clear: bool,
 }
 
 impl Instance<'_> {
@@ -139,6 +141,7 @@ pub fn scene(instances: &[Instance]) -> Option<(Scene, Vec<usize>, Vec<Option<Ar
     let mut owner_row = Vec::new();
     let mut tags = Vec::new();
     for inst in instances {
+        let facets = sc.facet_count();
         let added = match inst.shape {
             Shape::Blank { blank, thickness } => {
                 let world = |p: P3| inst.world(blank.to_solid_at(p, 0.0));
@@ -151,6 +154,9 @@ pub fn scene(instances: &[Instance]) -> Option<(Scene, Vec<usize>, Vec<Option<Ar
             }
             Shape::Solid(solid) => sc.add_solid(solid, &|p| inst.world(p)),
         };
+        if inst.clear {
+            sc.see_through(facets);
+        }
         if added.is_some() {
             owner_row.push(inst.row);
             tags.push(inst.tag);
@@ -371,7 +377,7 @@ fn crop(iso: &Iso, b: [f64; 4]) -> Iso {
             .filter(|(_, c)| c[0] >= b[0] && c[0] <= b[2] && c[1] >= b[1] && c[1] <= b[3])
             .copied()
             .collect(),
-        spans: iso.spans.clone(),
+        boxes: iso.boxes.clone(),
     };
     for (k, pl) in iso.polylines.iter().enumerate() {
         let mut cur: Vec<P2> = Vec::new();
@@ -449,18 +455,17 @@ pub fn sheet(
             f64::NEG_INFINITY,
             f64::NEG_INFINITY,
         ];
-        for (k, pl) in iso.polylines.iter().enumerate() {
-            if row_group(iso.owner[k]) != Some(g) {
+        // The group whole, its hidden stretches too.
+        for (o, q) in iso.boxes.iter().enumerate() {
+            if row_group(o) != Some(g) || q[2] <= q[0] {
                 continue;
             }
-            for q in pl {
-                b = [
-                    b[0].min(q[0]),
-                    b[1].min(q[1]),
-                    b[2].max(q[0]),
-                    b[3].max(q[1]),
-                ];
-            }
+            b = [
+                b[0].min(q[0]),
+                b[1].min(q[1]),
+                b[2].max(q[2]),
+                b[3].max(q[3]),
+            ];
         }
         let area = |b: [f64; 4]| (b[2] - b[0]).max(0.0) * (b[3] - b[1]).max(0.0);
         if !b[0].is_finite() {
@@ -555,9 +560,9 @@ pub fn sheet(
     // A part only glimpsed between others (a strip behind a frame) is
     // pointed at where it shows; only a part small as a whole is enlarged.
     let mut whole = vec![0.0f64; rows.len()];
-    for (o, span) in iso.spans.iter().enumerate() {
+    for (o, b) in iso.boxes.iter().enumerate() {
         if let Some(&r) = owner_row.get(o) {
-            whole[r] = whole[r].max(span * s);
+            whole[r] = whole[r].max((b[2] - b[0]).max(b[3] - b[1]) * s);
         }
     }
     let tiny: Vec<usize> = pg
@@ -569,7 +574,7 @@ pub fn sheet(
     let free = [bx, area[1], area[2], bom_bottom - 8.0];
     let detail_d = (free[2] - free[0]).min(free[3] - free[1]) - 2.0 * (RING + BALLOON_R) - 8.0;
     let detail_on = !tiny.is_empty() && detail_d >= 40.0;
-    let on_main: Vec<usize> = pg
+    let mut on_main: Vec<usize> = pg
         .marked
         .iter()
         .copied()
@@ -581,6 +586,7 @@ pub fn sheet(
     let marked_key =
         |obj: usize, set: &[usize]| owner_row.get(obj).copied().filter(|r| set.contains(r));
     let mut best: Option<(usize, P2)> = None;
+    let mut in_detail = std::collections::HashSet::new();
     let mut rm = 0.0;
     if detail_on {
         // Candidate centres: every small part's anchor, by instance.
@@ -610,8 +616,13 @@ pub fn sheet(
             }
             if best.as_ref().is_none_or(|(n, _)| held.len() > *n) {
                 best = Some((held.len(), cm));
+                in_detail = held;
             }
         }
+        // Small parts the detail will not hold are ballooned on the main
+        // picture with the rest, so their marks are spaced as one.
+        on_main.extend(tiny.iter().copied().filter(|r| !in_detail.contains(r)));
+        on_main.sort_unstable();
     }
     let mut ring_box = bbox;
     if let Some((_, cm)) = best {
@@ -735,7 +746,12 @@ pub fn sheet(
             // Balloons around the detail for the small parts it shows.
             let dbox = [at[0] - ar, at[1] - ar, at[0] + ar, at[1] + ar];
             let inside = |p: P2| (p[0] - at[0]).hypot(p[1] - at[1]) < ar - 0.5;
-            let key = |obj: usize| marked_key(obj, &tiny);
+            let held: Vec<usize> = tiny
+                .iter()
+                .copied()
+                .filter(|r| !on_main.contains(r))
+                .collect();
+            let key = |obj: usize| marked_key(obj, &held);
             let anchors = balloons::anchors_where(iso, &key, &dm, dbox, &|p| inside(p));
             let slots = balloons::place(&anchors, dbox, free, RING, SPACING, &Side::ALL, BALLOON_R);
             let mut dballoons = Vec::new();
@@ -751,7 +767,7 @@ pub fn sheet(
             // Small parts the detail does not show still get a balloon on
             // the main picture.
             let shown: Vec<usize> = slots.iter().map(|sl| sl.key).collect();
-            let left: Vec<usize> = tiny
+            let left: Vec<usize> = held
                 .iter()
                 .copied()
                 .filter(|r| !shown.contains(r))

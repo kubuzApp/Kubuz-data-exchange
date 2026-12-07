@@ -478,6 +478,25 @@ detail view only enlarges a part that is small as a whole. A tall
 assembly picture may run down left of the title block. Bend lines and
 their leaders are broken round a dimension's value.
 
+When the cover runs out of room, the sub-assembly sheets share one row.
+A group's picture closes in on the whole group, also the parts hidden
+behind others; glass is drawn clear, so what stands behind it shows. The
+key picture rings every place the part sits, small rings when there are
+many. Parts too small to balloon in the picture without the detail view
+get their balloon on the main picture. A piece whose value does not fit
+between its extension lines has it written just beside, or stacked as
+`8 × 176,47` above `(=1411,8)`. The parts list's name and material
+columns take their longest text, within the A4 width. A closed box
+section with sharp corners keeps its wall (`Koker 30 × 20 × 2`, thickness
+2 mm, `t = 2` on the end view). A round disc thinner than half its
+diameter is a laser plate (`Plaat ⌀60 × 6`, its diameter the only size on
+its sheet); a short round at least that long is a sawn bar (`Rond staal
+⌀30, L = 25`); a disc under ⌀20 (a bolt head, a nut) is neither and goes
+on no laser or bend list. A view part may carry `density` (kg/m³, the
+kernel body's stock density); the drawings weigh with it unless the meta
+sets one for the material. Aluminium composite is no steel and weighs
+1500 kg/m³ by name.
+
 Besides the file the export describes every sheet (`sheets`): its kind
 (`flat` or `folded`), paper, scale, where the blank sits, material, every
 chain with its stations and the features that put them there, every section

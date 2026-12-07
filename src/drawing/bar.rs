@@ -94,9 +94,35 @@ fn squat(solid: &Solid, d: P3) -> Option<(P3, f64)> {
     (t < 0.5 * mid && long < 3.0 * mid).then_some((n, t))
 }
 
+/// A round disc smaller than this is a bolt head, a nut or a washer, not
+/// a part cut from plate.
+const MIN_DISC: f64 = 20.0;
+
+/// The radius of a solid round section: every skin a cylinder.
+fn round(solid: &Solid) -> Option<f64> {
+    let mut r: Option<f64> = None;
+    for i in 0..solid.faces.len() {
+        match solid.faces[i].role.as_str() {
+            "innerSkin" => return None,
+            "outerSkin" => r = Some(cylinder(solid, i)?.1.max(r.unwrap_or(0.0))),
+            _ => {}
+        }
+    }
+    r
+}
+
+/// A short solid round part that is neither a bar nor a plate: a bolt
+/// head, a nut, a washer.
+pub fn solid_round(solid: &Solid) -> bool {
+    round(solid).is_some()
+}
+
 fn slice(solid: &Solid, d: P3) -> bool {
     if solid.faces.iter().any(|f| f.role == "innerSkin") {
         return false;
+    }
+    if let Some(r) = round(solid) {
+        return extent(solid, d) < r;
     }
     let Some((a, b)) = section_axes(solid, d) else {
         return false;
@@ -173,7 +199,9 @@ fn extruded(solid: &Solid, bars_only: bool) -> Option<P3> {
             .iter()
             .filter_map(|&i| cylinder(solid, i).map(|c| c.1))
             .fold(0.0, f64::max);
-        if extent(solid, d) < 3.0 * r {
+        let hollow = skins.iter().any(|&i| solid.faces[i].role == "innerSkin");
+        let len = extent(solid, d);
+        if (hollow && len < 3.0 * r) || (len < r && 2.0 * r < MIN_DISC) {
             return None;
         }
     }
@@ -273,7 +301,8 @@ pub fn label(solid: &Solid, ax: P3, lang: super::text::Lang) -> String {
     let topo = super::project::topology(solid);
     let wall = super::folded::analyse(solid, &topo, 0.0)
         .ok()
-        .and_then(|a| a.wall.map(|w| w.0));
+        .and_then(|a| a.wall.map(|w| w.0))
+        .or_else(|| hollow_wall(solid));
     format!(
         "{}, {} = {}",
         section_name(solid, ax, wall, lang),
@@ -285,6 +314,9 @@ pub fn label(solid: &Solid, ax: P3, lang: super::text::Lang) -> String {
 /// A plate cut from a bar ([`plate`]): `Plaat 50 × 50 × 4`.
 pub fn plate_label(solid: &Solid, n: P3, t: f64, lang: super::text::Lang) -> String {
     let mm = super::text::mm;
+    if let Some(r) = round(solid) {
+        return format!("{} ⌀{} × {}", lang.t("plate"), mm(2.0 * r), mm(t));
+    }
     let (a, b) = section_axes(solid, n).unwrap_or(([1.0, 0.0, 0.0], [0.0, 1.0, 0.0]));
     let (x, y) = (extent(solid, a), extent(solid, b));
     let (hi, lo) = if x >= y { (x, y) } else { (y, x) };
@@ -346,6 +378,37 @@ pub fn web(solid: &Solid) -> Option<f64> {
         for (nb, db) in &planes[k + 1..] {
             if dot(*na, *nb) < -0.9999 {
                 let gap = (da + db).abs();
+                if gap > 0.1 && best.is_none_or(|b| gap < b) {
+                    best = Some(gap);
+                }
+            }
+        }
+    }
+    best
+}
+
+/// The wall of a closed box section with sharp corners, which the folded
+/// analysis leaves out: the least gap between an outer skin plane and an
+/// inner skin plane facing back at it.
+pub fn hollow_wall(solid: &Solid) -> Option<f64> {
+    let planes = |role: &str| -> Vec<(P3, P3)> {
+        (0..solid.faces.len())
+            .filter(|&i| solid.faces[i].role == role)
+            .filter_map(|i| {
+                let n = plane_normal(solid, i)?;
+                match solid.surfaces.get(solid.faces[i].surface)? {
+                    Surface::Plane { origin, .. } => Some((n, *origin)),
+                    _ => None,
+                }
+            })
+            .collect()
+    };
+    let inner = planes("innerSkin");
+    let mut best: Option<f64> = None;
+    for (n, o) in planes("outerSkin") {
+        for (m, q) in &inner {
+            if dot(n, *m) < -0.9999 {
+                let gap = (dot(o, n) - dot(*q, n)).abs();
                 if gap > 0.1 && best.is_none_or(|b| gap < b) {
                     best = Some(gap);
                 }

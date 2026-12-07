@@ -389,6 +389,10 @@ pub struct Part {
     /// catalogue weight); else the drawings weigh it from its shape.
     #[serde(default)]
     pub weight: Option<f64>,
+    /// The body's stock density in kg/m³ from the model; the drawings weigh
+    /// the part with it unless the shop sets one for its material.
+    #[serde(default)]
+    pub density: Option<f64>,
 }
 
 /// A part as made: a solid of the view and its own pose, as [`Part`]

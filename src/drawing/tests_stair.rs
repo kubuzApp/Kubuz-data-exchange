@@ -227,3 +227,21 @@ fn a_flat_bar_shorter_than_three_widths_is_a_plate() {
     assert!((t - 15.0).abs() < 1e-6, "{t}");
     assert!(crate::dxf::blank::flat_blank(s, false, 1.0).is_ok());
 }
+
+#[test]
+fn a_disc_is_a_plate_a_short_round_a_bar_and_a_bolt_head_neither() {
+    let s = solids("discs");
+    let (_, t) = super::bar::plate(&s[0]).expect("a rosette is cut from plate");
+    assert!((t - 6.0).abs() < 1e-6, "{t}");
+    assert!(crate::dxf::blank::flat_blank(&s[0], false, 1.0).is_ok());
+    assert!(super::bar::axis(&s[1]).is_some(), "a foot ⌀30 × 25 is sawn");
+    assert!(super::bar::axis(&s[2]).is_none() && super::bar::plate(&s[2]).is_none());
+    assert!(super::bar::solid_round(&s[2]));
+}
+
+#[test]
+fn a_sharp_cornered_box_section_has_its_wall() {
+    let s = &solids("box_tube")[0];
+    let w = super::bar::hollow_wall(s).expect("a box section has a wall");
+    assert!((w - 2.0).abs() < 1e-6, "{w}");
+}

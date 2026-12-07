@@ -568,6 +568,14 @@ pub(crate) fn net_area(f: &Features) -> f64 {
     area
 }
 
+/// Whether the material is glass or a clear plastic one sees through.
+pub(crate) fn glass(material: &str) -> bool {
+    let m = material.to_uppercase();
+    ["GLAS", "VERRE", "VSG", "ESG", "PMMA", "PLEXI"]
+        .iter()
+        .any(|k| m.contains(k))
+}
+
 /// Whether the material is one a laser cuts and a press brake bends: not
 /// wood, board, glass, stone or rubber (an unknown name counts as metal).
 pub(crate) fn metal(material: &str) -> bool {
@@ -615,6 +623,10 @@ pub(crate) fn metal(material: &str) -> bool {
             "PIERRE",
             "GRANIET",
             "GRANITE",
+            "COMPOSITE",
+            "COMPOSIET",
+            "DIBOND",
+            "ALUCOBOND",
         ]
         .iter()
         .any(|n| m.contains(n))
@@ -677,6 +689,10 @@ pub fn density(material: &str) -> Option<f64> {
     }
     if has(&["GLAS", "VERRE", "VSG", "ESG"]) {
         return Some(2500.0);
+    }
+    // An aluminium composite panel: two skins round a plastic core.
+    if has(&["COMPOSITE", "COMPOSIET", "DIBOND", "ALUCOBOND"]) {
+        return Some(1500.0);
     }
     if has(&["MDF"]) {
         return Some(750.0);
@@ -839,16 +855,21 @@ pub fn sheet(
         weight: weight(blank, &f, t, info.material, meta)
             .map(kg)
             .unwrap_or_default(),
-        extents: extents
-            .map(|e| {
-                format!(
-                    "{} × {} × {}",
-                    text::mm(e[0]),
-                    text::mm(e[1]),
-                    text::mm(e[2])
-                )
-            })
-            .unwrap_or_default(),
+        extents: match f.loops.as_slice() {
+            [lp] if matches!(lp.as_slice(), [Seg::Circle { .. }]) => {
+                format!("⌀{} × {}", text::mm(blank.max[0]), text::mm(t))
+            }
+            _ => extents
+                .map(|e| {
+                    format!(
+                        "{} × {} × {}",
+                        text::mm(e[0]),
+                        text::mm(e[1]),
+                        text::mm(e[2])
+                    )
+                })
+                .unwrap_or_default(),
+        },
         blank: format!("{} × {}", text::mm(blank.max[0]), text::mm(blank.max[1])),
         file: format!("{}.dxf", info.part_ids[0]),
         general: lang.t("deburr").to_string(),

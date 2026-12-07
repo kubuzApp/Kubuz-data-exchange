@@ -2487,6 +2487,13 @@ pub fn sheet(
     } else {
         None
     };
+    if let (None, Some(ax), Some(wall)) = (a.wall, bar, super::bar::hollow_wall(solid)) {
+        for v in views.iter_mut() {
+            if v.place != Place::Iso && dot(v.proj.basis.d, ax).abs() > 0.9999 {
+                v.wall = Some((wall, None));
+            }
+        }
+    }
     let slab = if a.bends.is_empty() && super::flat::metal(info.material) {
         super::bar::plate(solid)
     } else {
@@ -2542,6 +2549,10 @@ pub fn sheet(
         material: info.material.to_string(),
         thickness: match (a.wall, bar.and_then(|_| super::bar::web(solid))) {
             (Some((w, _)), _) => format!("{} mm", text::mm(w)),
+            (None, _) if bar.is_some() && super::bar::hollow_wall(solid).is_some() => format!(
+                "{} mm",
+                text::mm(super::bar::hollow_wall(solid).unwrap_or(0.0))
+            ),
             (None, _) if plate_t.is_some() => {
                 format!("{} mm", text::mm(plate_t.unwrap_or(0.0)))
             }
@@ -2567,7 +2578,14 @@ pub fn sheet(
         extents: match (bar, slab) {
             (Some(ax), _) => format!(
                 "{}, {} = {}",
-                super::bar::section_name(solid, ax, a.wall.map(|w| w.0), lang),
+                super::bar::section_name(
+                    solid,
+                    ax,
+                    a.wall
+                        .map(|w| w.0)
+                        .or_else(|| super::bar::hollow_wall(solid)),
+                    lang
+                ),
                 lang.t("bar_length"),
                 text::mm(super::bar::length(solid, ax))
             ),

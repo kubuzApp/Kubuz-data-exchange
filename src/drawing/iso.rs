@@ -31,9 +31,9 @@ pub struct Iso {
     /// Objects with no line in sight (inside a post, behind a plate):
     /// the middle of their bounds, so a balloon can still point there.
     pub hidden: Vec<(usize, P2)>,
-    /// Each object's whole size in the picture, hidden lines included:
-    /// the larger side of its projected bounds.
-    pub spans: Vec<f64>,
+    /// Each object's projected bounds in the picture, hidden parts
+    /// included.
+    pub boxes: Vec<[f64; 4]>,
 }
 
 /// A view direction: where the picture plane's axes and the depth (toward
@@ -441,6 +441,16 @@ impl Scene {
     }
 
     /// How many objects were added.
+    pub fn facet_count(&self) -> usize {
+        self.facets.len()
+    }
+
+    /// The facets from `from` on hide nothing: the object last added is
+    /// glass.
+    pub fn see_through(&mut self, from: usize) {
+        self.facets.truncate(from);
+    }
+
     pub fn objects(&self) -> usize {
         self.objects
     }
@@ -1143,12 +1153,12 @@ impl Scene {
                 })
             })
             .collect();
-        let spans = self
+        let boxes = self
             .bounds
             .iter()
             .map(|b| {
                 if !b[0].is_finite() {
-                    return 0.0;
+                    return [0.0; 4];
                 }
                 let corners: Vec<P2> = (0..8)
                     .map(|i| {
@@ -1160,8 +1170,7 @@ impl Scene {
                         dir.project(c).0
                     })
                     .collect();
-                let bb = bbox_of(&corners);
-                (bb[2] - bb[0]).max(bb[3] - bb[1])
+                bbox_of(&corners)
             })
             .collect();
         Some(Iso {
@@ -1170,7 +1179,7 @@ impl Scene {
             owner,
             thin,
             hidden,
-            spans,
+            boxes,
         })
     }
 }
