@@ -157,6 +157,52 @@ impl Table {
         pages
     }
 
+    /// The table as wide as `w`: the widest left-aligned column (the
+    /// name) takes up what the others leave, so a table that fills a
+    /// page runs from frame to frame instead of leaving a sliver.
+    pub fn stretched(&self, w: f64) -> Table {
+        let extra = w - self.width();
+        let mut cols: Vec<Col> = self
+            .cols
+            .iter()
+            .map(|c| col(&c.title, c.w, c.right))
+            .collect();
+        if extra > 0.0 {
+            if let Some(i) = (0..cols.len())
+                .filter(|&i| !cols[i].right)
+                .max_by(|&a, &b| cols[a].w.total_cmp(&cols[b].w))
+            {
+                cols[i].w += extra;
+            }
+        }
+        Table {
+            cols,
+            rows: self
+                .rows
+                .iter()
+                .map(|r| TRow {
+                    kind: r.kind,
+                    cells: r.cells.clone(),
+                    link: r.link,
+                })
+                .collect(),
+        }
+    }
+
+    /// Draw `rows[range]` across the whole width of `area`, against the
+    /// frame on the left, the right and the top.
+    pub fn draw_across(
+        &self,
+        c: &mut Content,
+        doc: &mut Doc,
+        page: usize,
+        area: [f64; 4],
+        range: std::ops::Range<usize>,
+    ) -> f64 {
+        self.stretched(area[2] - area[0])
+            .draw(c, doc, page, area[0], area[3], range)
+    }
+
     /// Draw the header and `rows[range]` with the top-left corner at
     /// `(x, y_top)`, registering links on `page`. Returns the bottom.
     pub fn draw(
@@ -854,8 +900,7 @@ pub fn table_pages(
     for (k, r) in ranges.iter().enumerate() {
         let (mut c, _) = begin(paper, lang, notes);
         let page = first_page + k;
-        let x = (area[2] - table.width()).max(area[0]);
-        table.draw(&mut c, doc, page, x, area[3], r.clone());
+        table.draw_across(&mut c, doc, page, area, r.clone());
         let label = if k == 0 {
             title.to_string()
         } else {

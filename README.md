@@ -176,7 +176,8 @@ L × W × H, the flat pattern's size, the DXF file's name, the part's number
 and description, the owner's name and address, the ownership line). What
 is left to say goes in a **remarks** cell against the title block (on top
 of it on A4, left of it on A3). Tables (bend table, parts list) stand in
-the top-right corner against the frame, and the drawing gets the rest of
+the top-right corner against the frame (a list page's table runs from
+frame to frame), and the drawing gets the rest of
 the sheet with a 4 mm margin. The weight comes from the blank's area, the thickness and the
 material's density: `densities` in the meta, else a built-in table by the
 usual names (S235, DC01, DX51D, 304, 1.4301, AlMg3, CuZn, …), the lines ISO 128-2 (0,5 outline, 0,25 the
@@ -269,8 +270,14 @@ scale comes from a fine ladder (1:2, 1:3, 1:4, 1:5, 1:6, 1:8, 1:10, 1:12,
 1:15, 1:20 and on), the largest that fits, and the isometric stands under
 or beside the views at that scale when there is room, never smaller than a
 fifth of it. A long part cut at an angle carries its **mitre angle** at
-each cut end, the acute angle between the cut and the long edge (`45°`,
-`60°`). Callouts leave the feature on a leader at 45°, or at 60°, 30° or
+each cut end, the acute angle between the cut and the long edge (`56,6°`)
+and the angle the saw is set to from square, the two adding up to 90°
+(`33,4°`). A round bar or a tube gets its axis as a centre line in the
+views that show it lengthwise; a seam where the kernel splits one
+cylinder into faces is no edge and is only drawn where it is the outline.
+Centre lines, centre crosses and pitch circles are the ISO 128-2 narrow
+long-dashed dotted line (04.1: long dash 24 d, gap 3 d, dot), and cross on
+their long dashes. Callouts leave the feature on a leader at 45°, or at 60°, 30° or
 75° when 45° has no room, and counts are written with a space on both
 sides of the sign, `2 × ⌀10,5`. On a thin view the overall dimension
 stands next to the view and the coordinates are written past it.
@@ -312,7 +319,16 @@ far as it is built when that group goes on (the earlier groups thin and
 grey, the later ones left off), so the parts they would hide (back walls,
 rails under the shelves) show. The balloons stand in columns beside the
 picture and rows above and below it, each on the side nearest its part,
-and swap places until no two leaders cross. Parts too small to point at
+and swap places until no two leaders cross.
+
+**Identical parts share a sheet.** Two parts whose solids are the same
+part turned and moved (a kernel source per tread bakes each tread's place
+into its own solid; two balustrade flights each write their own baluster)
+get one position, one sheet and the summed quantity, found from the
+geometry (`congruent.rs`: the vertices land on each other under one of the
+24 axis turns or the principal axes, within 0,01 mm). A mirror image stays
+a position of its own. Each group sheet keeps its own row with the
+group's quantity under the shared position. Parts too small to point at
 on the sheet's scale (caps, bolts, nuts) get a detail view (ISO 128-30):
 a lettered circle on the picture, enlarged beside it at an ISO 5455 scale,
 with their balloons around it. A dossier of two or more parts then gets the

@@ -1977,17 +1977,16 @@ pub fn draw(lo: &Layout, f: &Features, c: &mut Content, o: P2) {
     );
     for (centre, r) in marks {
         let cc = pm(centre);
-        let e = (r * s + 1.5).max(2.0);
-        c.line([cc[0] - e, cc[1]], [cc[0] + e, cc[1]]);
-        c.line([cc[0], cc[1] - e], [cc[0], cc[1] + e]);
+        let e = (r * s + 2.0).max(2.0);
+        super::running::centre_cross(c, cc, e);
     }
 
     // Pitch circles (ISO 128-24 long-dashed dotted narrow line) and the
     // angle of the first hole.
     for p in &lo.polars {
-        c.dash(&[6.0, 1.0, 0.75, 1.0], 0.0);
+        super::running::chain(c);
         c.circle(pp(p.centre), p.r);
-        c.solid();
+        super::running::unchain(c);
         if let Some(a) = &p.angle {
             c.line(pp(a.base[0]), pp(a.base[1]));
             c.line(pp(a.ray[0]), pp(a.ray[1]));

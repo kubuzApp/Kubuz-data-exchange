@@ -572,6 +572,9 @@ pub struct ViewArrow {
     pub at: P2,
 }
 
+/// How far a centre line runs past the part, paper mm.
+const AXIS_PAST: f64 = 3.0;
+
 /// An angle dimension in a view, in view millimetres.
 #[derive(Clone, Debug)]
 pub struct AngleDim {
@@ -1068,6 +1071,29 @@ fn plan_views(
                         c: cut,
                         value,
                         text: text::deg(value),
+                        radius: ANGLE_R,
+                        at: [0.0, 0.0],
+                        box_: [0.0; 4],
+                    });
+                    // The saw is set from square: the same cut against
+                    // the line square to the bar, the two adding up to 90°.
+                    let square = {
+                        let n = [-edge[1], edge[0]];
+                        if n[0] * cut[0] + n[1] * cut[1] >= 0.0 {
+                            n
+                        } else {
+                            [-n[0], -n[1]]
+                        }
+                    };
+                    // From the written tenth, so the two texts add up to 90.
+                    let rest = 90.0 - (value * 10.0).round() / 10.0;
+                    mitres.push(AngleDim {
+                        bend: 0,
+                        corner,
+                        a: square,
+                        c: cut,
+                        value: rest,
+                        text: text::deg(rest),
                         radius: ANGLE_R,
                         at: [0.0, 0.0],
                         box_: [0.0; 4],
@@ -2420,6 +2446,24 @@ pub fn sheet(
         c.stroke_gray(0.0);
         c.width(if i == iso { NARROW } else { WIDE });
         draw(&mut c, &view.proj.visible);
+        if i != iso {
+            // The axis of a round bar or tube: a centre line a little
+            // past the part at both ends.
+            c.width(NARROW);
+            for (a, b) in super::project::centre_axes(solid, &view.proj.basis) {
+                let (pa, pb) = (pm(shift(a)), pm(shift(b)));
+                let len = dist(pa, pb);
+                if len < 1e-6 {
+                    continue;
+                }
+                let u = [(pb[0] - pa[0]) / len, (pb[1] - pa[1]) / len];
+                dims::centre_line(
+                    &mut c,
+                    [pa[0] - u[0] * AXIS_PAST, pa[1] - u[1] * AXIS_PAST],
+                    [pb[0] + u[0] * AXIS_PAST, pb[1] + u[1] * AXIS_PAST],
+                );
+            }
+        }
         if i == iso {
             // A pictorial needs no name; only its scale when it differs.
             let title = if (sv - s).abs() > 1e-9 {

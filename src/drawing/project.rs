@@ -94,6 +94,43 @@ pub struct Topology {
     /// Whether two of the vertex's edges run through it with one tangent
     /// (the end of a fillet): such a vertex is no corner.
     pub tangent_junction: Vec<bool>,
+    /// Whether the edge only splits one surface (a round bar written as
+    /// quarter cylinders): no edge of the part, drawn only where it is
+    /// the outline.
+    pub seam: Vec<bool>,
+}
+
+/// Whether faces `a` and `b` lie on one surface.
+fn same_surface(solid: &Solid, a: usize, b: usize) -> bool {
+    let (Some(fa), Some(fb)) = (solid.faces.get(a), solid.faces.get(b)) else {
+        return false;
+    };
+    if fa.surface == fb.surface {
+        return true;
+    }
+    match (
+        solid.surfaces.get(fa.surface),
+        solid.surfaces.get(fb.surface),
+    ) {
+        (
+            Some(Surface::Cylinder {
+                origin: o1,
+                axis: a1,
+                radius: r1,
+            }),
+            Some(Surface::Cylinder {
+                origin: o2,
+                axis: a2,
+                radius: r2,
+            }),
+        ) => {
+            let (u, v) = (unit(*a1), unit(*a2));
+            let d = sub(*o2, *o1);
+            let off = sub(d, scale(u, dot(d, u)));
+            (r1 - r2).abs() < 1e-6 && dot(u, v).abs() > 1.0 - 1e-9 && norm(off) < 1e-4
+        }
+        _ => false,
+    }
 }
 
 pub fn topology(solid: &Solid) -> Topology {
@@ -123,6 +160,7 @@ pub fn topology(solid: &Solid) -> Topology {
         }
     }
     let mut smooth = vec![false; ne];
+    let mut seam = vec![false; ne];
     let mut chord = vec![0.0; ne];
     for (ei, e) in solid.edges.iter().enumerate() {
         let (Some(a), Some(b)) = (solid.vertices.get(e.start), solid.vertices.get(e.end)) else {
@@ -135,6 +173,7 @@ pub fn topology(solid: &Solid) -> Topology {
             let n1 = face_normal(solid, fs[0], m);
             let n2 = face_normal(solid, fs[1], m);
             smooth[ei] = dot(n1, n2).abs() > SMOOTH_COS;
+            seam[ei] = smooth[ei] && same_surface(solid, fs[0], fs[1]);
         } else if fs.len() == 1 && fs[0] < solid.faces.len() {
             // Used twice by one face (a seam): smooth.
             smooth[ei] = true;
@@ -155,6 +194,7 @@ pub fn topology(solid: &Solid) -> Topology {
         chord,
         on_skin,
         tangent_junction,
+        seam,
     }
 }
 
@@ -1088,7 +1128,7 @@ pub fn project(solid: &Solid, topo: &Topology, basis: Basis, thickness: f64) -> 
     let seam_outline: Vec<bool> = (0..solid.edges.len())
         .map(|ei| {
             let fs = &topo.faces_of_edge[ei];
-            if !topo.smooth[ei] || fs.len() != 2 || fs[0] != fs[1] {
+            if !topo.seam[ei] || fs.len() != 2 {
                 return false;
             }
             let m = fine[ei].mid();
@@ -1118,7 +1158,9 @@ pub fn project(solid: &Solid, topo: &Topology, basis: Basis, thickness: f64) -> 
             while j + 1 < st.len() && st[j + 1] == state {
                 j += 1;
             }
-            let drawn = state == State::Visible || (state == State::Hidden && !topo.smooth[ei]);
+            // A seam is no edge of the part: only where it is the outline.
+            let drawn = (state == State::Visible || (state == State::Hidden && !topo.smooth[ei]))
+                && (!topo.seam[ei] || seam_outline[ei]);
             if drawn && j > i {
                 let out = if topo.smooth[ei] && !seam_outline[ei] {
                     &mut smooth
@@ -1859,6 +1901,82 @@ pub fn coincident_circles(circles: &[PCircle], tol: f64) -> Vec<Vec<usize>> {
         }
     }
     groups
+}
+
+/// The axes of the round bars and tubes of `solid` (skin cylinders closed
+/// all the way round) that lie square to the view direction, as view
+/// lines from one end of the cylinder to the other. A bend of a sheet is
+/// an open cylinder and a hole's wall is no skin: neither has one.
+pub fn centre_axes(solid: &Solid, basis: &Basis) -> Vec<(P2, P2)> {
+    let topo = topology(solid);
+    let cyl = |fi: usize| {
+        let f = solid.faces.get(fi)?;
+        if f.role != "outerSkin" && f.role != "innerSkin" {
+            return None;
+        }
+        match solid.surfaces.get(f.surface) {
+            Some(Surface::Cylinder { origin, axis, .. }) => Some((*origin, unit(*axis))),
+            _ => None,
+        }
+    };
+    // Faces on one cylinder, grouped.
+    let mut groups: Vec<Vec<usize>> = Vec::new();
+    for fi in 0..solid.faces.len() {
+        if cyl(fi).is_none() {
+            continue;
+        }
+        match groups.iter_mut().find(|g| same_surface(solid, g[0], fi)) {
+            Some(g) => g.push(fi),
+            None => groups.push(vec![fi]),
+        }
+    }
+    let mut out: Vec<(P2, P2)> = Vec::new();
+    for g in &groups {
+        let Some((origin, axis)) = cyl(g[0]) else {
+            continue;
+        };
+        if dot(axis, basis.d).abs() > 1e-6 {
+            continue;
+        }
+        // Closed round: as many seams between the group's faces as faces.
+        let seams = (0..solid.edges.len())
+            .filter(|&ei| {
+                let fs = &topo.faces_of_edge[ei];
+                topo.seam[ei] && fs.len() == 2 && g.contains(&fs[0]) && g.contains(&fs[1])
+            })
+            .count();
+        if seams != g.len() {
+            continue;
+        }
+        let mut t = (f64::INFINITY, f64::NEG_INFINITY);
+        for &fi in g {
+            for lp in &solid.faces[fi].loops {
+                for le in lp {
+                    let e = solid.edges[le.edge];
+                    for v in [e.start, e.end] {
+                        if let Some(p) = solid.vertices.get(v) {
+                            let x = dot(sub(*p, origin), axis);
+                            t = (t.0.min(x), t.1.max(x));
+                        }
+                    }
+                }
+            }
+        }
+        if t.1 - t.0 <= 1e-6 || !t.0.is_finite() {
+            continue;
+        }
+        let a = basis.xy(add(origin, scale(axis, t.0)));
+        let b = basis.xy(add(origin, scale(axis, t.1)));
+        // A tube's inner and outer skin share the axis: draw it once.
+        let near = |p: P2, q: P2| (p[0] - q[0]).hypot(p[1] - q[1]) < 1e-3;
+        if !out
+            .iter()
+            .any(|&(p, q)| (near(p, a) && near(q, b)) || (near(p, b) && near(q, a)))
+        {
+            out.push((a, b));
+        }
+    }
+    out
 }
 
 #[cfg(test)]

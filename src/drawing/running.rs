@@ -32,6 +32,44 @@ const TAG_PITCH: f64 = 5.6;
 pub const WIDE: f64 = 0.5;
 pub const NARROW: f64 = 0.25;
 
+/// ISO 128-2 line type 04.1, the narrow long-dashed dotted line of centre
+/// lines and pitch circles: long dash 24 d, gap 3 d, dot, gap 3 d with
+/// d = 0,25 mm. Drawn with round caps, which add d/2 at each end of a dash
+/// and make the zero-length dash a dot.
+pub const CHAIN: [f64; 4] = [5.75, 1.0, 0.0, 1.0];
+
+/// Use the centre-line pattern (round caps), starting with a long dash.
+pub fn chain(c: &mut Content) {
+    c.caps_round();
+    c.dash(&CHAIN, 0.0);
+}
+
+/// Back to continuous lines with butt caps.
+pub fn unchain(c: &mut Content) {
+    c.solid();
+    c.caps_butt_joins_round();
+}
+
+/// A centre line from `a` to `b` that starts and ends with a long dash
+/// (ISO 128-2): drawn from both ends to the middle.
+pub fn centre_line(c: &mut Content, a: P2, b: P2) {
+    let m = [(a[0] + b[0]) / 2.0, (a[1] + b[1]) / 2.0];
+    chain(c);
+    c.line(a, m);
+    c.line(b, m);
+    unchain(c);
+}
+
+/// The two centre lines of a circle at `cc`, each `e` from the centre;
+/// they cross on their long dashes (ISO 128-2).
+pub fn centre_cross(c: &mut Content, cc: P2, e: f64) {
+    chain(c);
+    for d in [[1.0, 0.0], [-1.0, 0.0], [0.0, 1.0], [0.0, -1.0]] {
+        c.line(cc, [cc[0] + d[0] * e, cc[1] + d[1] * e]);
+    }
+    unchain(c);
+}
+
 #[derive(Clone, Debug)]
 pub struct Label {
     pub value: f64,
@@ -702,9 +740,8 @@ pub fn draw(lo: &Layout, f: &Features, c: &mut Content, o: P2) {
     // Centre marks on holes.
     for ci in &f.circles {
         let cc = pm(ci.c);
-        let e = (ci.r * s + 1.5).max(2.0);
-        c.line([cc[0] - e, cc[1]], [cc[0] + e, cc[1]]);
-        c.line([cc[0], cc[1] - e], [cc[0], cc[1] + e]);
+        let e = (ci.r * s + 2.0).max(2.0);
+        centre_cross(c, cc, e);
     }
 
     // The origin of the coordinates: the view's lower-left corner.
