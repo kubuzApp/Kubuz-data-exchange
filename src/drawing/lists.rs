@@ -336,7 +336,7 @@ pub fn finish(
         },
         description: description.to_string(),
         customer: meta.customer.clone(),
-        quantity: 0,
+        quantity: 1,
         sheet: page + 1,
         sheets: pages,
         designer: meta.created_by.clone(),
@@ -344,6 +344,10 @@ pub fn finish(
         approved: meta.approved_by.clone(),
         approved_date: meta.approved_date.clone(),
         scale: scale.to_string(),
+        material: meta.summary.material.clone(),
+        thickness: "-".to_string(),
+        weight: meta.summary.weight.clone(),
+        extents: meta.summary.extents.clone(),
         ..TitleValues::default()
     };
     sheet::title_values(&mut c, paper, lang, &tv);

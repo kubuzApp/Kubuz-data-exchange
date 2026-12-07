@@ -1432,7 +1432,9 @@ def folded_problems(sheet, view, words):
     size = sheet.get("size")
     if size:
         want = " × ".join(mm_text(x) for x in size)
-        if not any(want in w for w in words):
+        # A bar names its section and its length over the long points.
+        bar = f"L = {mm_text(max(size))}"
+        if not any(want in w or bar in w for w in words):
             problems.append(f"size {want!r} not printed")
     return problems
 

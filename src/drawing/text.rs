@@ -186,6 +186,23 @@ const LABELS: &[(&str, [&str; 3])] = &[
         ],
     ),
     (
+        "bar_note",
+        [
+            "Lengte over de lange punten. Zaaghoek t.o.v. de lengte en t.o.v. haaks. Gaten vanaf de linker kopse kant.",
+            "Length over the long points. Saw angle to the length and to square. Holes from the left end.",
+            "Longueur aux pointes longues. Angle de coupe par rapport à la longueur et à l'équerre. Trous depuis l'extrémité gauche.",
+        ],
+    ),
+    ("bar_flat", ["Platstaal", "Flat bar", "Plat"]),
+    ("bar_square", ["Vierkant staal", "Square bar", "Carré"]),
+    ("bar_round", ["Rond staal", "Round bar", "Rond"]),
+    ("bar_tube", ["Buis", "Tube", "Tube"]),
+    ("bar_box", ["Koker", "Hollow section", "Tube carré"]),
+    ("bar_angle", ["Hoekstaal", "Angle", "Cornière"]),
+    ("bar_channel", ["U-profiel", "Channel", "Profilé U"]),
+    ("bar_section", ["Profiel", "Section", "Profilé"]),
+    ("bar_length", ["L", "L", "L"]),
+    (
         "radius_note",
         ["Binnenradius plooien", "Inside bend radius", "Rayon intérieur des plis"],
     ),

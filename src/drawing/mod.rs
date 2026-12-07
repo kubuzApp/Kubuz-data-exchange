@@ -23,6 +23,7 @@ pub mod approval;
 pub mod arrangement;
 pub mod assembly;
 pub mod balloons;
+pub mod bar;
 pub mod bays;
 pub mod congruent;
 pub mod dims;
@@ -80,6 +81,19 @@ pub struct Meta {
     /// arrangement and the assembly with its parts list, no lists or part
     /// sheets for the workshop (0.16.0).
     pub profile: String,
+    /// What the front matter's title block says of the whole: filled from
+    /// the parts, never read from the input.
+    #[serde(skip)]
+    pub summary: Summary,
+}
+
+/// The whole product in the title block of the front matter: one piece,
+/// its materials, its weight when every part has one, its overall size.
+#[derive(Clone, Debug, Default)]
+pub struct Summary {
+    pub material: String,
+    pub weight: String,
+    pub extents: String,
 }
 
 impl Meta {
@@ -107,6 +121,7 @@ impl Default for Meta {
             tolerances: "ISO 2768-mK".into(),
             logo: None,
             profile: "workshop".into(),
+            summary: Summary::default(),
         }
     }
 }
@@ -331,7 +346,16 @@ pub fn write_drawings(view: &View, meta: &Meta) -> Result<DrawingsExport, String
     let mut matcher = congruent::Matcher::new(&view.solids);
     let mut skipped = Vec::new();
     for p in parts {
-        let assembly = match assemblies.iter().position(|(k, _)| *k == p.group) {
+        // Groups that carry one name are one sub-assembly to the shop
+        // (the lower and the upper half of a row of bars): one sheet.
+        let same = |(k, n): &(String, String)| {
+            if p.group_name.is_empty() {
+                n.is_empty() && *k == p.group
+            } else {
+                *n == p.group_name
+            }
+        };
+        let assembly = match assemblies.iter().position(same) {
             Some(i) => i,
             None => {
                 assemblies.push((p.group.clone(), p.group_name.clone()));
@@ -692,6 +716,33 @@ pub fn write_drawings(view: &View, meta: &Meta) -> Result<DrawingsExport, String
         }
     }
     let scene = assembly::scene(&instances);
+    let meta = &{
+        let mut m = meta.clone();
+        let mut materials: Vec<&str> = Vec::new();
+        for r in &merged {
+            if !r.material.is_empty() && !materials.contains(&r.material.as_str()) {
+                materials.push(&r.material);
+            }
+        }
+        let weight: Option<f64> = merged
+            .iter()
+            .map(|r| r.weight.map(|w| w * r.part_ids.len() as f64))
+            .sum();
+        let extents = scene.as_ref().map(|(sc, _, _)| sc.extents()).map(|e| {
+            format!(
+                "{} × {} × {}",
+                text::mm(e[3] - e[0]),
+                text::mm(e[4] - e[1]),
+                text::mm(e[5] - e[2])
+            )
+        });
+        m.summary = Summary {
+            material: materials.join(", "),
+            weight: weight.map(lists::kg).unwrap_or_default(),
+            extents: extents.unwrap_or_default(),
+        };
+        m
+    };
     let iso = scene
         .as_ref()
         .and_then(|(sc, owner, _)| sc.render(iso::Dir::Iso).map(|iso| (iso, owner)));

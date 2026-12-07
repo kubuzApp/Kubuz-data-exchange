@@ -415,6 +415,11 @@ pub fn front_basis(solid: &Solid, a: &Analysis) -> Basis {
             }
         }
     }
+    if a.bends.is_empty() {
+        if let Some(ax) = super::bar::axis(solid) {
+            return bar_basis(solid, ax, d);
+        }
+    }
     // Facets meeting at sharp folds (a faceted transition): no facet is
     // square to the part, so look along the world axis nearest the base
     // facet, with the longest world axis across to the right.
@@ -485,6 +490,45 @@ pub fn front_basis(solid: &Solid, a: &Analysis) -> Basis {
     }
     // Sign: along the world axis it leans to.
     let mut r = best.0;
+    let k = (0..3)
+        .max_by(|i, j| r[*i].abs().total_cmp(&r[*j].abs()))
+        .unwrap();
+    if r[k] < 0.0 {
+        r = mul(r, -1.0);
+    }
+    Basis::new(d, r)
+}
+
+/// A bar lies along the sheet, looked at where a mitre shows its true
+/// angle (the one nearest `prefer`, the face with the holes), else from
+/// the holes' side.
+fn bar_basis(solid: &Solid, ax: P3, prefer: P3) -> Basis {
+    let mut prefer = sub(prefer, mul(ax, dot(prefer, ax)));
+    if norm(prefer) < 1e-6 {
+        // A round bar: from where its holes are drilled, if any.
+        prefer = solid
+            .faces
+            .iter()
+            .filter(|f| f.role == "wall")
+            .find_map(|f| match solid.surfaces.get(f.surface) {
+                Some(Surface::Cylinder { axis, .. }) if dot(unit(*axis), ax).abs() < 1e-3 => {
+                    Some(unit(*axis))
+                }
+                _ => None,
+            })
+            .unwrap_or_else(|| crate::step::writer::any_perp(ax));
+    }
+    let prefer = unit(prefer);
+    let mitres = super::bar::mitre_views(solid, ax);
+    let mut d = mitres
+        .iter()
+        .copied()
+        .max_by(|x, y| dot(*x, prefer).abs().total_cmp(&dot(*y, prefer).abs()))
+        .unwrap_or(prefer);
+    if dot(d, prefer) < 0.0 {
+        d = mul(d, -1.0);
+    }
+    let mut r = ax;
     let k = (0..3)
         .max_by(|i, j| r[*i].abs().total_cmp(&r[*j].abs()))
         .unwrap();
@@ -957,10 +1001,24 @@ fn plan_views(
             .filter(|g| g.iter().any(|&i| p.circles[i].visible > 0.5))
             .count()
     };
+    // A bar: its axis, and the directions its mitres show true from.
+    let bar = if a.bends.is_empty() {
+        super::bar::axis(solid)
+    } else {
+        None
+    };
+    let mitre_dirs = bar
+        .map(|ax| super::bar::mitre_views(solid, ax))
+        .unwrap_or_default();
+    let mitres_facing =
+        |b: &Basis| -> usize { mitre_dirs.iter().filter(|m| dot(**m, b.d).abs() > 0.9999).count() };
     let mut chosen: Vec<usize> = vec![0];
     for pair in [[1usize, 2], [3, 4]] {
         let score = |i: usize| -> (usize, usize) {
-            (bends_facing(&projs[i].basis), holes_facing(&projs[i]))
+            (
+                bends_facing(&projs[i].basis) + mitres_facing(&projs[i].basis),
+                holes_facing(&projs[i]),
+            )
         };
         let (s0, s1) = (score(pair[0]), score(pair[1]));
         if s0.0 + s0.1 + s1.0 + s1.1 == 0 {
@@ -1028,8 +1086,18 @@ fn plan_views(
         // Saw cuts: where a bar or a tube ends on a mitre, the angle
         // between the cut and the long edge, at the sharp corner.
         let mut mitres: Vec<AngleDim> = Vec::new();
-        if a.bends.is_empty() && max[0].max(max[1]) >= 3.0 * max[0].min(max[1]) {
-            let long = if max[0] >= max[1] { 0 } else { 1 };
+        let bar_long = bar.and_then(|ax| {
+            if dot(ax, b.r).abs() > 0.9999 {
+                Some(0)
+            } else if dot(ax, b.u).abs() > 0.9999 {
+                Some(1)
+            } else {
+                None
+            }
+        });
+        let long_bar = bar.is_none() && max[0].max(max[1]) >= 3.0 * max[0].min(max[1]);
+        if a.bends.is_empty() && (bar_long.is_some() || long_bar) {
+            let long = bar_long.unwrap_or(if max[0] >= max[1] { 0 } else { 1 });
             let lines: Vec<(P2, P2)> = loops[0]
                 .iter()
                 .filter_map(|sg| match *sg {
@@ -1201,6 +1269,24 @@ fn plan_views(
                             && (w - mid).abs() > (v - mid).abs()
                     })
             });
+            // A bar is its length, its section and its holes: no corner
+            // of the section or of a cut is located; looked at along the
+            // bar, only the section's size.
+            if let Some(ax) = bar {
+                let along = dot(ax, b.d).abs() > 0.9999;
+                let top = max[axis];
+                ords.retain(|o| {
+                    o.value.abs() <= SAME
+                        || (o.value - top).abs() <= SAME
+                        || o.sources.iter().any(|s| {
+                        s == "extent"
+                            || (!along
+                                && (s.starts_with("circle")
+                                    || s.starts_with("slot")
+                                    || s.starts_with("pattern")))
+                    })
+                });
+            }
             ords.retain(|o| registry.claim(axis_w, o.value + min[axis]));
         }
 
@@ -1315,8 +1401,10 @@ fn plan_views(
             (lo[2] + hi[2]) / 2.0,
         ]
     };
+    // A bar's corners are its section's and its cuts': length, section
+    // and angles say them all.
     for (vi, p) in solid.vertices.iter().enumerate() {
-        if !ok[vi] {
+        if !ok[vi] || bar.is_some() {
             continue;
         }
         let mut done: Vec<P3> = Vec::new();
@@ -2266,7 +2354,16 @@ pub fn sheet(
             }
         }
     }
-    let note_lines = notes(&a, minor, lang);
+    let bar = if a.bends.is_empty() {
+        super::bar::axis(solid)
+    } else {
+        None
+    };
+    let note_lines = if bar.is_some() {
+        vec![lang.t("bar_note").to_string()]
+    } else {
+        notes(&a, minor, lang)
+    };
     let p = plan(
         &mut views,
         &note_lines,
@@ -2300,12 +2397,20 @@ pub fn sheet(
             None => String::new(),
         },
         weight: info.weight.map(super::lists::kg).unwrap_or_default(),
-        extents: format!(
-            "{} × {} × {}",
-            text::mm(bbox[0]),
-            text::mm(bbox[1]),
-            text::mm(bbox[2])
-        ),
+        extents: match bar {
+            Some(ax) => format!(
+                "{}, {} = {}",
+                super::bar::section_name(solid, ax, a.wall.map(|w| w.0), lang),
+                lang.t("bar_length"),
+                text::mm(super::bar::length(solid, ax))
+            ),
+            None => format!(
+                "{} × {} × {}",
+                text::mm(bbox[0]),
+                text::mm(bbox[1]),
+                text::mm(bbox[2])
+            ),
+        },
         general: lang.t("deburr").to_string(),
         ..sheet::TitleValues::default()
     };
