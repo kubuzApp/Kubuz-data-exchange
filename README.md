@@ -547,6 +547,16 @@ bar stays whole in the pictorial, where its edge lies on a face. Laser rows
 are grouped by material, then thickness, and a name too long for its cell
 takes two lines.
 
+A product that stands on posts or columns (vertical members at least 40 mm
+wide both ways, a third of the height tall, their foot on or in the floor)
+gets them set out on the plan of the general arrangement from one zero point,
+the corner of their grid (ISO 129-1 coordinates: x under the plan, y left of
+it, the origin circle at the zero), and level marks from the floor at ±0
+right of the elevation: the posts' tops, the top, the foundations below the
+floor and, for stairs, every landing and the storey. Levels that would draw
+on one another at the sheet's scale are one, the highest. Neither changes
+the sheet's scale.
+
 Besides the file the export describes every sheet (`sheets`): its kind
 (`flat` or `folded`), paper, scale, where the blank sits, material, every
 chain with its stations and the features that put them there, every section

@@ -40,6 +40,7 @@ pub mod project;
 pub mod revolved;
 pub mod running;
 pub mod section;
+pub mod setout;
 pub mod sheet;
 pub mod stair;
 pub mod text;

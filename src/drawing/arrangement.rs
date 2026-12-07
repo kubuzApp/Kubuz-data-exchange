@@ -15,6 +15,7 @@ use super::customer_dims::{self as cd, Side};
 use super::dims::{self, D};
 use super::iso::{Dir, Iso, Scene};
 use super::lists::{self, Row};
+use super::setout;
 use super::sheet::Paper;
 use super::stair::{self, On};
 use super::text::{self, Lang};
@@ -116,6 +117,8 @@ pub struct Plan {
     runs: Vec<Run>,
     bays: Option<Bays>,
     flights: Vec<super::stair::Flight>,
+    /// The posts a product stands on, to set out on the plan.
+    setout: Option<super::setout::SetOut>,
     /// What the export should say about the bays.
     pub notes: Vec<super::Note>,
 }
@@ -433,6 +436,11 @@ pub fn plan(
         left,
         ext: scene.extents(),
         runs,
+        setout: if bays.is_none() {
+            super::setout::find(scene)
+        } else {
+            None
+        },
         bays,
         flights,
         notes,
@@ -742,6 +750,52 @@ pub fn sheet(
     let custom_on = !custom.is_empty();
     let runs: &[Run] = if custom_on { &[] } else { &plan.runs };
     let bays_shown = plan.bays.as_ref().filter(|_| !custom_on);
+    // The posts set out from one zero point on the plan: x under the top
+    // view, y left of it, each next to the view, the other rows further out.
+    let setout = plan.setout.as_ref().filter(|_| !custom_on);
+    let so_x: Vec<String> = setout.map_or_else(Vec::new, |so| setout::texts(&so.xs, so.zero[0]));
+    let so_y: Vec<String> = setout.map_or_else(Vec::new, |so| setout::texts(&so.ys, so.zero[1]));
+    let band_y = if so_y.len() > 1 {
+        setout::band(&so_y)
+    } else {
+        0.0
+    };
+    // The levels from the floor at 0, as level marks right of the front
+    // view: the posts' tops, the landings, the top and the foundations.
+    let lvls: Vec<f64> = if custom_on || ext[2] > 0.5 || ext[5] <= 0.5 {
+        Vec::new()
+    } else if !flights.is_empty() {
+        let mut hs = vec![storey];
+        for f in flights {
+            hs.extend([f.start, f.arrival].into_iter().flatten());
+        }
+        setout::levels(&ext, &hs, 10.0, false)
+    } else if let Some(so) = setout {
+        setout::levels(&ext, &so.tops, 10.0, true)
+    } else {
+        Vec::new()
+    };
+    let mark_w = lvls
+        .iter()
+        .map(|z| setout::level_text(*z))
+        .collect::<Vec<_>>()
+        .iter()
+        .map(|t| setout::mark_w(t))
+        .fold(0.0, f64::max);
+    // Levels that would draw on one another at the scale are one.
+    let lvls_at = |s: f64| setout::thin(&lvls, &ext, 2.0 / s);
+    let lvl_cols = |s: f64| {
+        let ys: Vec<f64> = lvls_at(s).iter().map(|z| z * s).collect();
+        setout::columns(&ys)
+    };
+    let lvl_w = |s: f64| {
+        if lvls.is_empty() {
+            0.0
+        } else {
+            let n = lvl_cols(s).into_iter().max().unwrap_or(0) as f64 + 1.0;
+            n * (mark_w + 1.5) + 5.0
+        }
+    };
     let nx = runs.iter().filter(|r| r.axis == 0).count() as f64;
     let ny = runs.iter().filter(|r| r.axis == 1).count() as f64;
     let nz = runs.iter().filter(|r| r.axis == 2).count() as f64;
@@ -789,7 +843,7 @@ pub fn sheet(
         )
     } else {
         (
-            (nz + nl + rise_fl + ns + 1.0) * ROW + 4.0,
+            ((nz + nl + rise_fl + ns + 1.0) * ROW + 4.0).max(band_y + going_f * ROW + 4.0),
             (1.0 + going_l) * ROW + 4.0,
             (ny + going_l + 1.0) * ROW + 4.0,
             rise_lr * ROW + if rise_lr > 0.0 { 2.0 } else { 0.0 },
@@ -840,7 +894,7 @@ pub fn sheet(
         + in_gap(cd::rows(&custom, Side::FrontDown) + cd::rows(&custom, Side::TopUp))
         + going_f * ROW;
     let fits = |s: f64| {
-        let w = left_of + lx * s + gap_h + ly * s + right + 4.0;
+        let w = left_of + lx * s + gap_h + lvl_w(s) + ly * s + right + 4.0;
         let h = above + lz * s + (gap_v + ly * s + below_top).max(below_left) + 1.0;
         w <= aw && h <= ah
     };
@@ -850,6 +904,7 @@ pub fn sheet(
         .find(|&s| fits(s))
         .unwrap_or(0.01);
     let scale_text = text::scale(s);
+    let gap_h = gap_h + lvl_w(s);
     let w = left_of + lx * s + gap_h + ly * s + right + 4.0;
     let h = above + lz * s + (gap_v + ly * s + below_top).max(below_left) + 1.0;
     // The white that is left goes in three: before the views, between
@@ -1304,7 +1359,7 @@ pub fn sheet(
             let width = match f.on() {
                 On::Front => {
                     k_wx += 1.0;
-                    ([-1.0, 0.0], -(fx0 - k_wx * ROW - 2.0))
+                    ([-1.0, 0.0], -(fx0 - band_y - k_wx * ROW - 2.0))
                 }
                 On::Left => {
                     k_wy += 1.0;
@@ -1338,6 +1393,66 @@ pub fn sheet(
                     first: None,
                 });
             }
+        }
+    }
+
+    if let Some(so) = setout {
+        c.width(dims::NARROW);
+        c.circle(tp(so.zero[0], so.zero[1]), 1.25);
+        if so_x.len() > 1 {
+            let ps: Vec<f64> = so.xs.iter().map(|x| tp(*x, 0.0)[0]).collect();
+            setout::x_ordinates(&mut c, &ps, &so_x, ty0, &[fx0, fx1]);
+        }
+        if band_y > 0.0 {
+            let ps: Vec<f64> = so.ys.iter().map(|y| tp(0.0, *y)[1]).collect();
+            setout::y_ordinates(&mut c, &ps, &so_y, fx0, &[]);
+        }
+        for (axis, (vals, texts)) in [(&so.xs, &so_x), (&so.ys, &so_y)].into_iter().enumerate() {
+            if texts.len() < 2 {
+                continue;
+            }
+            for (v, t) in vals.iter().zip(texts) {
+                dimensions.push(DimReport {
+                    kind: "setout".into(),
+                    axis: ["x", "y"][axis].into(),
+                    view: "top".into(),
+                    text: t.clone(),
+                    value: v - so.zero[axis],
+                    pos: None,
+                    count: None,
+                    pitch: None,
+                    first: None,
+                });
+            }
+        }
+    }
+    if !lvls.is_empty() {
+        c.width(dims::NARROW);
+        let cols = lvl_cols(s);
+        let lvls = lvls_at(s);
+        let lvl_texts: Vec<String> = lvls.iter().map(|z| setout::level_text(*z)).collect();
+        let right_rows = if levels_right { ROW + 4.0 } else { 0.0 } + rise_fr * ROW;
+        let x0 = (fx1 + right_rows + 3.0).max(fx1 + floor_pad + 1.0);
+        for ((z, t), k) in lvls.iter().zip(&lvl_texts).zip(cols) {
+            let x = x0 + k as f64 * (mark_w + 1.5);
+            let y = fp(0.0, *z)[1];
+            let on_floor = floor_zs.iter().any(|f| (f - z).abs() < 0.5);
+            let from = if on_floor { fx1 + floor_pad } else { fx1 + 1.0 };
+            if x > from {
+                c.line([from, y], [x, y]);
+            }
+            setout::level_mark(&mut c, x, y, t);
+            dimensions.push(DimReport {
+                kind: "level".into(),
+                axis: "z".into(),
+                view: "front".into(),
+                text: t.clone(),
+                value: *z,
+                pos: None,
+                count: None,
+                pitch: None,
+                first: None,
+            });
         }
     }
 
