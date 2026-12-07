@@ -292,7 +292,7 @@ fn prototypes(scene: &Scene, share: bool) -> Vec<((usize, usize), String)> {
     }
     let mut count: HashMap<(usize, usize), usize> = HashMap::new();
     let mut order: Vec<(usize, usize)> = Vec::new();
-    for part in scene.parts.iter().filter(|part| part.is_rotation()) {
+    for part in scene.parts.iter().filter(|part| part.keeps_mesh(true)) {
         let seen = count.entry((part.mesh, part.material)).or_default();
         if *seen == 0 {
             order.push((part.mesh, part.material));
@@ -307,22 +307,34 @@ fn prototypes(scene: &Scene, share: bool) -> Vec<((usize, usize), String)> {
         .collect()
 }
 
+/// How a part's mesh is written: its material, and with `share` the
+/// prototype it references, if any.
+struct PartMesh<'a> {
+    material: &'a str,
+    prototype: Option<&'a str>,
+    share: bool,
+}
+
 fn write_part(
     out: &mut String,
     pad: &str,
     prim: &str,
     scene: &Scene,
     part: &ScenePart,
-    material: &str,
-    prototype: Option<&str>,
+    how: PartMesh,
 ) {
+    let PartMesh {
+        material,
+        prototype,
+        share,
+    } = how;
     let uvs = if prototype.is_some() {
         None
     } else {
         part_uvs(scene, part)
     };
     let own;
-    let (mesh, matrix) = if part.is_rotation() {
+    let (mesh, matrix) = if part.keeps_mesh(share) {
         (&scene.meshes[part.mesh], part.matrix)
     } else {
         own = baked(&scene.meshes[part.mesh], part);
@@ -568,7 +580,7 @@ pub fn write_usda(scene: &Scene, name: &str, anchoring: Option<Anchoring>, share
         out.push_str("    }\n");
     }
     let prototype = |part: &ScenePart| -> Option<&str> {
-        if !part.is_rotation() {
+        if !part.keeps_mesh(share) {
             return None;
         }
         prototype_of
@@ -589,8 +601,11 @@ pub fn write_usda(scene: &Scene, name: &str, anchoring: Option<Anchoring>, share
                     &prim,
                     scene,
                     part,
-                    &material_paths[part.material],
-                    prototype(part),
+                    PartMesh {
+                        material: &material_paths[part.material],
+                        prototype: prototype(part),
+                        share,
+                    },
                 );
             }
             Child::Group(id, label, parts) => {
@@ -614,8 +629,11 @@ pub fn write_usda(scene: &Scene, name: &str, anchoring: Option<Anchoring>, share
                         &prim,
                         scene,
                         part,
-                        &material_paths[part.material],
-                        prototype(part),
+                        PartMesh {
+                            material: &material_paths[part.material],
+                            prototype: prototype(part),
+                            share,
+                        },
                     );
                 }
                 let _ = writeln!(out, "    }}");

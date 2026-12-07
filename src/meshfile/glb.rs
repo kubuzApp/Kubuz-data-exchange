@@ -337,7 +337,7 @@ pub fn write_glb(scene: &Scene, name: &str, share: bool) -> Result<Vec<u8>, Stri
             })
         };
         let uvs = uvs.as_deref();
-        let (mesh, matrix, position) = if part.is_rotation() {
+        let (mesh, matrix, position) = if part.keeps_mesh(share) {
             let key = (part.mesh, part.material);
             let mesh = match shared.get(&key) {
                 Some(&mesh) if share => mesh,

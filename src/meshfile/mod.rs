@@ -221,6 +221,28 @@ impl ScenePart {
         p.pose() == Pose::Rotation
     }
 
+    /// Whether the writers place the part's own mesh with its matrix rather
+    /// than bake it: a rotation, and with `share` also a rotation times a
+    /// uniform scale (a maquette), which every viewer draws right. A mirror
+    /// image is always baked: not every viewer turns its faces round.
+    pub fn keeps_mesh(&self, share: bool) -> bool {
+        if self.is_rotation() {
+            return true;
+        }
+        share && view::det3(self.matrix) > 0.0 && {
+            let m = self.matrix;
+            let col = |j: usize| [m[0][j], m[1][j], m[2][j]];
+            let dot = |a: P3, b: P3| a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+            let scale = dot(col(0), col(0)).sqrt();
+            let tol = 1e-9 * scale.max(1.0);
+            (dot(col(1), col(1)).sqrt() - scale).abs() <= tol
+                && (dot(col(2), col(2)).sqrt() - scale).abs() <= tol
+                && [(0, 1), (1, 2), (0, 2)]
+                    .iter()
+                    .all(|&(i, j)| dot(col(i), col(j)).abs() <= tol * scale)
+        }
+    }
+
     /// A point of the part's mesh in the view's frame.
     pub fn place(&self, p: P3) -> P3 {
         let m = self.matrix;

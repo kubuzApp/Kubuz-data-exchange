@@ -473,3 +473,26 @@ fn usdz_share_writes_a_prototype_once_and_references_it() {
     assert_eq!(shared.matches("point3f[] points").count(), 2);
     assert_eq!(apart.matches("point3f[] points").count(), 3);
 }
+
+#[test]
+fn share_keeps_a_scaled_mesh_whole_and_shared() {
+    // A maquette: every part scaled down by the same factor.
+    let mut v = three_cubes();
+    for part in v["parts"].as_array_mut().unwrap().iter_mut().take(2) {
+        part["matrix"] = json!([[0.1, 0, 0], [0, 0.1, 0], [0, 0, 0.1]]);
+    }
+    let (apart, _) = glb_json(&run(&v, "glb").files[0].data);
+    let (shared, _) = glb_json(&run_shared(&v, "glb").files[0].data);
+    assert_eq!(apart["meshes"].as_array().unwrap().len(), 3);
+    assert_eq!(shared["meshes"].as_array().unwrap().len(), 2);
+    let scaled = shared["nodes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|n| n["extras"]["partId"] == "a")
+        .unwrap()["matrix"]
+        .clone();
+    assert!((scaled[0].as_f64().unwrap() - 0.1).abs() < 1e-12);
+    let (_, layer) = usdz_layer(&run_shared(&v, "usdz").files[0].data);
+    assert_eq!(layer.matches("prepend references").count(), 2);
+}
