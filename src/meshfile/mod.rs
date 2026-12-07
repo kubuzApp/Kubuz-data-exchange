@@ -45,7 +45,7 @@ pub enum Format {
 }
 
 /// `{ "format": "glb" | "stl" | "obj" | "usdz", "name": "…", "lang": "nl",
-/// "anchoring": "floor" | "wall" }`.
+/// "anchoring": "floor" | "wall", "share": true }`.
 #[derive(Clone, Debug, Deserialize)]
 pub struct Options {
     pub format: Format,
@@ -59,6 +59,11 @@ pub struct Options {
     /// wall. Missing leaves the file without an anchor.
     #[serde(default)]
     pub anchoring: Option<Anchoring>,
+    /// GLB and USDZ: equal parts share one mesh (same solid, same look,
+    /// turned or moved only) instead of each carrying its own copy. For AR,
+    /// where the file has to be small; an export to edit keeps them apart.
+    #[serde(default)]
+    pub share: bool,
 }
 
 /// The real surface an AR viewer looks for before it shows the product.
@@ -214,6 +219,28 @@ impl ScenePart {
             neutral: false,
         };
         p.pose() == Pose::Rotation
+    }
+
+    /// Whether the writers place the part's own mesh with its matrix rather
+    /// than bake it: a rotation, and with `share` also a rotation times a
+    /// uniform scale (a maquette), which every viewer draws right. A mirror
+    /// image is always baked: not every viewer turns its faces round.
+    pub fn keeps_mesh(&self, share: bool) -> bool {
+        if self.is_rotation() {
+            return true;
+        }
+        share && view::det3(self.matrix) > 0.0 && {
+            let m = self.matrix;
+            let col = |j: usize| [m[0][j], m[1][j], m[2][j]];
+            let dot = |a: P3, b: P3| a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+            let scale = dot(col(0), col(0)).sqrt();
+            let tol = 1e-9 * scale.max(1.0);
+            (dot(col(1), col(1)).sqrt() - scale).abs() <= tol
+                && (dot(col(2), col(2)).sqrt() - scale).abs() <= tol
+                && [(0, 1), (1, 2), (0, 2)]
+                    .iter()
+                    .all(|&(i, j)| dot(col(i), col(j)).abs() <= tol * scale)
+        }
     }
 
     /// A point of the part's mesh in the view's frame.
@@ -625,7 +652,7 @@ pub fn write_mesh(view: &View, options: &Options) -> Result<MeshOut, String> {
         Format::Glb => vec![MeshFile {
             name: format!("{}.glb", options.name),
             mime: "model/gltf-binary",
-            data: glb::write_glb(&scene, &options.name)?,
+            data: glb::write_glb(&scene, &options.name, options.share)?,
         }],
         Format::Stl => vec![MeshFile {
             name: format!("{}.stl", options.name),
@@ -650,7 +677,7 @@ pub fn write_mesh(view: &View, options: &Options) -> Result<MeshOut, String> {
         Format::Usdz => vec![MeshFile {
             name: format!("{}.usdz", options.name),
             mime: "model/vnd.usdz+zip",
-            data: usdz::write_usdz(&scene, &options.name, options.anchoring)?,
+            data: usdz::write_usdz(&scene, &options.name, options.anchoring, options.share)?,
         }],
     };
     Ok(MeshOut {

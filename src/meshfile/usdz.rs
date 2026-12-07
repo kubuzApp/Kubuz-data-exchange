@@ -11,7 +11,11 @@
 //!   and under that an `Xform` per part with one `Mesh`. The same tree as
 //!   GLB.
 //! - Every part has its own mesh, also parts that are equal: no instances and
-//!   no references, so each one can be animated or edited on its own. A part
+//!   no references, so each one can be animated or edited on its own. With
+//!   `share`, a mesh that two or more parts of the same look use only turned
+//!   or moved is written once, in the abstract `class Scope "Prototypes"`
+//!   under the root, and each part's `Geometry` references it (for AR, where
+//!   the file has to be small). A part
 //!   that is a mirror image or a scale gets its mesh baked, as in GLB.
 //! - One `UsdPreviewSurface` material per colour, metalness, roughness and
 //!   opacity (glass). A part with a texture set gets `primvars:st`
@@ -196,6 +200,7 @@ fn write_xform_op(out: &mut String, pad: &str, m: [[f64; 4]; 4]) {
 fn write_mesh(
     out: &mut String,
     pad: &str,
+    prim: &str,
     mesh: &SceneMesh,
     uvs: Option<&[[f64; 2]]>,
     material: &str,
@@ -208,7 +213,7 @@ fn write_mesh(
             max[k] = max[k].max(p[k]);
         }
     }
-    let _ = writeln!(out, "{pad}def Mesh \"Geometry\" (");
+    let _ = writeln!(out, "{pad}def Mesh \"{prim}\" (");
     let _ = writeln!(
         out,
         "{pad}    prepend apiSchemas = [\"MaterialBindingAPI\"]"
@@ -261,17 +266,12 @@ fn write_mesh(
     let _ = writeln!(out, "{pad}}}");
 }
 
-fn write_part(
-    out: &mut String,
-    pad: &str,
-    prim: &str,
-    scene: &Scene,
-    part: &ScenePart,
-    material: &str,
-) {
+/// The st of a part's mesh: the mask's own uvs, box-projected metres for a
+/// texture set, or none.
+fn part_uvs(scene: &Scene, part: &ScenePart) -> Option<Vec<[f64; 2]>> {
     let look = &scene.materials[part.material];
     // USD reads st from the bottom of an image, glTF and the mask from the top.
-    let uvs = if look.cutout.is_some() {
+    if look.cutout.is_some() {
         Some(
             scene.meshes[part.mesh]
                 .uvs
@@ -281,9 +281,60 @@ fn write_part(
         )
     } else {
         look.texture.map(|_| box_uvs(&scene.meshes[part.mesh]))
+    }
+}
+
+/// The prototypes of `share`: per solid and look used by two or more parts
+/// that are only turned or moved, the prim name under `Prototypes`.
+fn prototypes(scene: &Scene, share: bool) -> Vec<((usize, usize), String)> {
+    if !share {
+        return Vec::new();
+    }
+    let mut count: HashMap<(usize, usize), usize> = HashMap::new();
+    let mut order: Vec<(usize, usize)> = Vec::new();
+    for part in scene.parts.iter().filter(|part| part.keeps_mesh(true)) {
+        let seen = count.entry((part.mesh, part.material)).or_default();
+        if *seen == 0 {
+            order.push((part.mesh, part.material));
+        }
+        *seen += 1;
+    }
+    order
+        .into_iter()
+        .filter(|key| count[key] > 1)
+        .enumerate()
+        .map(|(i, key)| (key, format!("Shape_{i}")))
+        .collect()
+}
+
+/// How a part's mesh is written: its material, and with `share` the
+/// prototype it references, if any.
+struct PartMesh<'a> {
+    material: &'a str,
+    prototype: Option<&'a str>,
+    share: bool,
+}
+
+fn write_part(
+    out: &mut String,
+    pad: &str,
+    prim: &str,
+    scene: &Scene,
+    part: &ScenePart,
+    how: PartMesh,
+) {
+    let PartMesh {
+        material,
+        prototype,
+        share,
+    } = how;
+    let uvs = if prototype.is_some() {
+        None
+    } else {
+        part_uvs(scene, part)
     };
     let own;
-    let (mesh, matrix) = if part.is_rotation() {
+    let (mesh, matrix) = if part.keeps_mesh(share) {
         (&scene.meshes[part.mesh], part.matrix)
     } else {
         own = baked(&scene.meshes[part.mesh], part);
@@ -311,12 +362,21 @@ fn write_part(
         write_xform_op(out, &inner, part_rows(matrix, part.position));
         out.push('\n');
     }
-    write_mesh(out, &inner, mesh, uvs.as_deref(), material);
+    match prototype {
+        Some(path) => {
+            let _ = writeln!(out, "{inner}def Mesh \"Geometry\" (");
+            let _ = writeln!(out, "{inner}    prepend references = <{path}>");
+            let _ = writeln!(out, "{inner})");
+            let _ = writeln!(out, "{inner}{{");
+            let _ = writeln!(out, "{inner}}}");
+        }
+        None => write_mesh(out, &inner, "Geometry", mesh, uvs.as_deref(), material),
+    }
     let _ = writeln!(out, "{pad}}}");
 }
 
 /// The scene as USD text.
-pub fn write_usda(scene: &Scene, name: &str, anchoring: Option<Anchoring>) -> String {
+pub fn write_usda(scene: &Scene, name: &str, anchoring: Option<Anchoring>, share: bool) -> String {
     let root = identifier(name, "Model");
     let mut out = String::new();
     out.push_str("#usda 1.0\n(\n");
@@ -491,7 +551,45 @@ pub fn write_usda(scene: &Scene, name: &str, anchoring: Option<Anchoring>) -> St
         }
     }
 
-    let mut used: HashSet<String> = HashSet::from(["Materials".to_string()]);
+    let shapes = prototypes(scene, share);
+    let prototype_of: HashMap<(usize, usize), String> = shapes
+        .iter()
+        .map(|(key, prim)| (*key, format!("/{root}/Prototypes/{prim}")))
+        .collect();
+    if !shapes.is_empty() {
+        out.push_str("\n    class Scope \"Prototypes\"\n    {\n");
+        for (i, ((mesh, material), prim)) in shapes.iter().enumerate() {
+            if i > 0 {
+                out.push('\n');
+            }
+            let part = scene
+                .parts
+                .iter()
+                .find(|part| part.mesh == *mesh && part.material == *material)
+                .expect("a prototype has a part");
+            let uvs = part_uvs(scene, part);
+            write_mesh(
+                &mut out,
+                "        ",
+                prim,
+                &scene.meshes[*mesh],
+                uvs.as_deref(),
+                &material_paths[*material],
+            );
+        }
+        out.push_str("    }\n");
+    }
+    let prototype = |part: &ScenePart| -> Option<&str> {
+        if !part.keeps_mesh(share) {
+            return None;
+        }
+        prototype_of
+            .get(&(part.mesh, part.material))
+            .map(String::as_str)
+    };
+
+    let mut used: HashSet<String> =
+        HashSet::from(["Materials".to_string(), "Prototypes".to_string()]);
     for child in &children {
         out.push('\n');
         match child {
@@ -503,7 +601,11 @@ pub fn write_usda(scene: &Scene, name: &str, anchoring: Option<Anchoring>) -> St
                     &prim,
                     scene,
                     part,
-                    &material_paths[part.material],
+                    PartMesh {
+                        material: &material_paths[part.material],
+                        prototype: prototype(part),
+                        share,
+                    },
                 );
             }
             Child::Group(id, label, parts) => {
@@ -527,7 +629,11 @@ pub fn write_usda(scene: &Scene, name: &str, anchoring: Option<Anchoring>) -> St
                         &prim,
                         scene,
                         part,
-                        &material_paths[part.material],
+                        PartMesh {
+                            material: &material_paths[part.material],
+                            prototype: prototype(part),
+                            share,
+                        },
                     );
                 }
                 let _ = writeln!(out, "    }}");
@@ -767,8 +873,9 @@ pub fn write_usdz(
     scene: &Scene,
     name: &str,
     anchoring: Option<Anchoring>,
+    share: bool,
 ) -> Result<Vec<u8>, String> {
-    let layer = write_usda(scene, name, anchoring);
+    let layer = write_usda(scene, name, anchoring, share);
     let mut names: Vec<String> = Vec::new();
     let mut datas: Vec<&[u8]> = Vec::new();
     for (t, set) in scene.textures.iter().enumerate() {

@@ -6,7 +6,9 @@
 //!   and under that a node per part with its name and `extras { partId,
 //!   material?, thickness? }`.
 //! - Every part has its own glTF mesh and its own buffers, also parts that
-//!   are equal, so each one can be animated or edited on its own. A part
+//!   are equal, so each one can be animated or edited on its own; with
+//!   `share`, parts of the same solid and look that are only turned or moved
+//!   point at one mesh (for AR, where the file has to be small). A part
 //!   that is a mirror image or a scale gets its mesh baked, because not every
 //!   viewer turns the faces of a negative-determinant node round.
 //! - One `pbrMetallicRoughness` material per colour, metalness, roughness
@@ -215,7 +217,7 @@ fn is_identity(m: [P3; 3], t: P3) -> bool {
         && (0..3).all(|i| (0..3).all(|j| (m[i][j] - IDENTITY[i][j]).abs() < 1e-12))
 }
 
-pub fn write_glb(scene: &Scene, name: &str) -> Result<Vec<u8>, String> {
+pub fn write_glb(scene: &Scene, name: &str, share: bool) -> Result<Vec<u8>, String> {
     let mut b = Builder::default();
     let mut images: Vec<Value> = Vec::new();
     let mut textures: Vec<Value> = Vec::new();
@@ -313,6 +315,8 @@ pub fn write_glb(scene: &Scene, name: &str) -> Result<Vec<u8>, String> {
         }
     }
     let mut uvs_of: HashMap<usize, Vec<[f64; 2]>> = HashMap::new();
+    // The mesh of a solid and look: its uvs follow from the two.
+    let mut shared: HashMap<(usize, usize), usize> = HashMap::new();
     for part in &scene.parts {
         let look = &scene.materials[part.material];
         let uvs = if look.cutout.is_some() {
@@ -333,14 +337,19 @@ pub fn write_glb(scene: &Scene, name: &str) -> Result<Vec<u8>, String> {
             })
         };
         let uvs = uvs.as_deref();
-        let (mesh, matrix, position) = if part.is_rotation() {
-            let m = &scene.meshes[part.mesh];
-            let geometry = b.geometry(&m.positions, &m.normals, uvs, &m.triangles);
-            (
-                b.mesh(&part.name, geometry, part.material),
-                part.matrix,
-                part.position,
-            )
+        let (mesh, matrix, position) = if part.keeps_mesh(share) {
+            let key = (part.mesh, part.material);
+            let mesh = match shared.get(&key) {
+                Some(&mesh) if share => mesh,
+                _ => {
+                    let m = &scene.meshes[part.mesh];
+                    let geometry = b.geometry(&m.positions, &m.normals, uvs, &m.triangles);
+                    let mesh = b.mesh(&part.name, geometry, part.material);
+                    shared.insert(key, mesh);
+                    mesh
+                }
+            };
+            (mesh, part.matrix, part.position)
         } else {
             let (p, n, t) = baked(&scene.meshes[part.mesh], part);
             let geometry = b.geometry(&p, &n, uvs, &t);
