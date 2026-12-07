@@ -398,6 +398,23 @@ above 80 moving units, or when it would show fewer rows than the
 assembly; `lists` names it `exploded` and `assemblies` reports its
 balloons.
 
+The product's own sizes (0.21.0): `meta.dimensions` lists the dimensions
+the configurator shows the customer, in the view's frame (mm, z up), each
+`{ points, direction, normal, values, decimals?, prefix? }`: the measured
+points in order (two for a linear size, more for a chain), the unit
+measuring direction, the unit direction toward the dimension line, one
+value per segment as the configurator measured it, the decimals (none: to
+a tenth) and a symbol before the value (`R`, `Ø`). On the approval
+drawing they take the place of the overall sizes, the runs and the bays.
+Each goes in the view that shows its direction at full length (between
+equals the one that also shows its normal; front, top, left), above or
+left of the front view, under or left of the top view, under or right of
+the left view, the shortest nearest the view (ISO 129-1); a slanted size
+is drawn square to itself. One that no view shows whole, or that is
+malformed, is left out and counted in `arrangement.dimensionsLeftOut`.
+`arrangement.dimensions` reports each as `kind: "customer"`. The workshop
+dossier ignores them.
+
 A flat view carries every sheet part as its blank. A bent sheet is
 folded from its bend lines, but a rolled shell (a transition) or a bent
 tube has none, and its blank alone would be drawn unrolled or straight.

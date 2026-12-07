@@ -88,6 +88,8 @@ export type DrawingMeta = {
    * A part without a flat pattern is drawn as its solid there instead of being skipped.
    */
   profile?: 'workshop' | 'approval';
+  /** The approval drawing's sizes (0.21.0): the product's own dimensions in the view's frame, in place of the overall sizes, runs and bays. */
+  dimensions?: CustomerDimension[];
 };
 
 export type DrawingDimension = {
@@ -275,10 +277,11 @@ export type DrawingAssembly = {
  * `count× pitch (=total)` from the first centre), from one upright centre
  * to the next (`bay`, `first` = the left centre) or a bay's floor or level
  * to its next level (`level`, `first` = where it starts, `pitch` = the
- * bay's left upright centre). */
+ * bay's left upright centre), or one of the product's own sizes
+ * (`customer`, 0.21.0, `aligned` when slanted in its view). */
 export type DrawingArrangementDimension = {
-  kind: "overall" | "run" | "bay" | "level";
-  axis: "x" | "y" | "z";
+  kind: "overall" | "run" | "bay" | "level" | "customer";
+  axis: "x" | "y" | "z" | "aligned";
   view: "front" | "top" | "left";
   text: string;
   value: number;
@@ -303,6 +306,8 @@ export type DrawingArrangement = {
    * `arrangement`) or `guessed` (the parts' proportions). Missing when the
    * sheet has no bays. */
   bays?: "view" | "guessed";
+  /** The product's own sizes the sheet could not draw (0.21.0). */
+  dimensionsLeftOut?: number;
 };
 
 /** A part's place in a cabinet's or a rack's layout, set on a view part
@@ -515,4 +520,20 @@ export async function exportMesh(
   const text = typeof view === "string" ? view : JSON.stringify(view);
   const mod = await initDataExchange(init);
   return JSON.parse(mod.exportMesh(text, JSON.stringify(options))) as MeshResult;
+}
+
+/** A linear or chain size as the configurator draws it, in the view's frame (mm, z up). */
+export interface CustomerDimension {
+  /** The measured points in order: two for a linear size, more for a chain. */
+  points: [number, number, number][];
+  /** The unit measuring direction. */
+  direction: [number, number, number];
+  /** The unit direction from the points toward the dimension line. */
+  normal: [number, number, number];
+  /** One value per segment, mm. */
+  values: number[];
+  /** Decimals on the value; none: to a tenth. */
+  decimals?: number;
+  /** A symbol before the value (`R`, `Ø`). */
+  prefix?: string;
 }

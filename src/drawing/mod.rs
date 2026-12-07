@@ -24,6 +24,7 @@ pub mod arrangement;
 pub mod assembly;
 pub mod balloons;
 pub mod bays;
+pub mod customer_dims;
 pub mod dims;
 pub mod exploded;
 pub mod features;
@@ -79,6 +80,10 @@ pub struct Meta {
     /// arrangement and the assembly with its parts list, no lists or part
     /// sheets for the workshop (0.16.0).
     pub profile: String,
+    /// The approval drawing's sizes (0.21.0): the product's own
+    /// dimensions in the view's frame, in place of the overall sizes, the
+    /// runs and the bays on the general arrangement. Empty: those.
+    pub dimensions: Vec<customer_dims::CustomerDim>,
 }
 
 impl Meta {
@@ -106,6 +111,7 @@ impl Default for Meta {
             tolerances: "ISO 2768-mK".into(),
             logo: None,
             profile: "workshop".into(),
+            dimensions: Vec::new(),
         }
     }
 }
