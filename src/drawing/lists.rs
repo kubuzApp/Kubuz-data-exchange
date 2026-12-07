@@ -440,11 +440,13 @@ pub fn total_kg(rows: &[Row], lang: Lang, short: bool) -> String {
 }
 
 pub fn kg(w: f64) -> String {
+    // A bolt head or a washer weighs something, under what the column's
+    // two decimals show.
+    if w > 0.0 && w < 0.005 {
+        return "< 0,01".into();
+    }
     let v = if w >= 10.0 {
         (w * 10.0).round() / 10.0
-    } else if w > 0.0 && w < 0.005 {
-        // A bolt head or a washer: grams, not nothing.
-        (w * 1000.0).round().max(1.0) / 1000.0
     } else {
         (w * 100.0).round() / 100.0
     };
