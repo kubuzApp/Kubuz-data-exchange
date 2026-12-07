@@ -383,6 +383,9 @@ pub fn write_glb(
             if let Some(t) = m.texture {
                 let set = &scene.textures[t];
                 let info = |index: usize| {
+                    if set.uv_mapped {
+                        return json!({ "index": index });
+                    }
                     json!({
                         "index": index,
                         "extensions": { "KHR_texture_transform": {
@@ -391,6 +394,11 @@ pub fn write_glb(
                         } },
                     })
                 };
+                if let Some(cutoff) = set.alpha_cutoff {
+                    material["alphaMode"] = json!("MASK");
+                    material["alphaCutoff"] = json!(cutoff);
+                    material["doubleSided"] = json!(true);
+                }
                 let [color, normal, rough] = set_textures[t];
                 if let Some(i) = color {
                     material["pbrMetallicRoughness"]["baseColorTexture"] = info(i);
@@ -422,8 +430,10 @@ pub fn write_glb(
     let mut dequantize_of: HashMap<usize, (P3, P3)> = HashMap::new();
     for part in &scene.parts {
         let look = &scene.materials[part.material];
-        let uvs = if look.cutout.is_some() {
-            // `vec2` turns v over for the tiling textures; a mask's v already counts rows down.
+        let own_uvs =
+            look.cutout.is_some() || look.texture.is_some_and(|t| scene.textures[t].uv_mapped);
+        let uvs = if own_uvs {
+            // `vec2` turns v over for the tiling textures; a mask's and a mesh's own v already count rows down.
             Some(
                 scene.meshes[part.mesh]
                     .uvs
@@ -533,7 +543,11 @@ pub fn write_glb(
             { "magFilter": 9729, "minFilter": 9987, "wrapS": 10497, "wrapT": 10497 },
             { "magFilter": 9729, "minFilter": 9729, "wrapS": 33071, "wrapT": 33071 },
         ]);
-        if scene.materials.iter().any(|m| m.texture.is_some()) {
+        if scene
+            .materials
+            .iter()
+            .any(|m| m.texture.is_some_and(|t| !scene.textures[t].uv_mapped))
+        {
             doc["extensionsUsed"] = json!(["KHR_texture_transform"]);
         }
     }

@@ -280,7 +280,14 @@ fn part_uvs(scene: &Scene, part: &ScenePart) -> Option<Vec<[f64; 2]>> {
                 .collect(),
         )
     } else {
-        look.texture.map(|_| box_uvs(&scene.meshes[part.mesh]))
+        look.texture.map(|t| {
+            let mesh = &scene.meshes[part.mesh];
+            if scene.textures[t].uv_mapped {
+                mesh.uvs.iter().map(|uv| [uv[0], 1.0 - uv[1]]).collect()
+            } else {
+                box_uvs(mesh)
+            }
+        })
     }
 }
 
@@ -500,6 +507,18 @@ pub fn write_usda(scene: &Scene, name: &str, anchoring: Option<Anchoring>, share
             let _ = writeln!(out, "                token outputs:surface");
             let _ = writeln!(out, "            }}");
             write_cutout_shaders(&mut out, path, c);
+        } else if let Some(cutoff) = set.and_then(|(_, t)| t.alpha_cutoff) {
+            let _ = writeln!(
+                out,
+                "                float inputs:opacity.connect = <{path}/Color.outputs:a>"
+            );
+            let _ = writeln!(
+                out,
+                "                float inputs:opacityThreshold = {}",
+                number(cutoff, 6)
+            );
+            let _ = writeln!(out, "                token outputs:surface");
+            let _ = writeln!(out, "            }}");
         } else {
             if m.opacity < 1.0 {
                 let _ = writeln!(
@@ -716,13 +735,21 @@ fn write_texture_shaders(
     let _ = writeln!(
         out,
         "{pad}    float inputs:rotation = {}",
-        number(-set.rotation_deg, 6)
+        number(
+            if set.uv_mapped {
+                0.0
+            } else {
+                -set.rotation_deg
+            },
+            6
+        )
     );
+    let repeat = if set.uv_mapped { 1.0 } else { set.repeat };
     let _ = writeln!(
         out,
         "{pad}    float2 inputs:scale = ({}, {})",
-        number(set.repeat, 6),
-        number(set.repeat, 6)
+        number(repeat, 6),
+        number(repeat, 6)
     );
     let _ = writeln!(out, "{pad}    float2 outputs:result");
     let _ = writeln!(out, "{pad}}}");
@@ -777,6 +804,9 @@ fn write_texture_shaders(
         let _ = writeln!(out, "{pad}    float4 inputs:scale = {scale}");
         let _ = writeln!(out, "{pad}    float4 inputs:bias = {bias}");
         let _ = writeln!(out, "{pad}    {output}");
+        if kind == "color" && set.alpha_cutoff.is_some() {
+            let _ = writeln!(out, "{pad}    float outputs:a");
+        }
         let _ = writeln!(out, "{pad}}}");
     }
 }
