@@ -79,6 +79,11 @@ jobs:
             target/release/examples/view2pdf "$v" "out/pdf/$n.pdf"
           done
           python -I judge/judge_pdf.py --dxf out/dxf --views fixtures --verapdf verapdf.jar out/pdf/*.pdf
+      # The same dossiers against Dennis's drafting rules (judge/rules/
+      # regelboek.md). Rules still being built are in the baseline; a
+      # finding beyond it is a step back.
+      - name: Judge every dossier against the rulebook
+        run: python -I judge/judge_rules.py --baseline judge/rules/baseline.json --marks out/marks out/pdf/*.pdf
       # The mesh fixtures as GLB, STL, OBJ and USDZ, read back by trimesh,
       # the Khronos glTF validator and Pixar's USD library, against the view
       # they came from.

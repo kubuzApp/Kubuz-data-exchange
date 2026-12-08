@@ -7,3 +7,4 @@
 !fixtures/*.step
 /tools/fonttool/target
 __pycache__/
+/out

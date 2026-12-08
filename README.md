@@ -1014,6 +1014,29 @@ curl -sSfLO https://repo1.maven.org/maven2/org/verapdf/apps/greenfield-apps/1.28
 python -I judge/judge_pdf.py --dxf out/dxf --views fixtures --verapdf greenfield-apps-1.28.2.jar out/pdf/*.pdf
 ```
 
+A dossier can be true to the part and still drawn the wrong way for the
+workshop. [`judge/judge_rules.py`](judge/judge_rules.py) checks the house
+rules: Dennis's review remarks, numbered in
+[`judge/rules/regelboek.md`](judge/rules/regelboek.md) (source
+`judge/rules/rules.json`). It reads the PDF alone, so it judges a dossier
+downloaded from CPQ as well as a fixture: centre lines dash-dot, outer
+outlines black, tables flush with the frame or inset alike on both sides,
+the title block filled in, no two part sheets with the same drawing, saw
+angles with their complement, no balloon on a one-part sheet, stair
+dimensions after DIN 18065. Rules still being built sit in
+`judge/rules/baseline.json`; CI fails on a finding beyond it. `--marks dir`
+writes every flagged page as a PNG with the place circled in red.
+
+```
+python -I judge/judge_rules.py --baseline judge/rules/baseline.json --marks out/marks out/pdf/*.pdf
+```
+
+What a measurement cannot see, a second agent judges from the rendered
+sheets: [`judge/review_sheets.py`](judge/review_sheets.py) prepares the
+pictures and checks the verdict, [`judge/rules/visual-review.md`](judge/rules/visual-review.md)
+is the reviewer's brief, and [`judge/rules/LOOP.md`](judge/rules/LOOP.md)
+is how a round runs until both are green before Dennis sees it.
+
 ## Build
 
 ```
