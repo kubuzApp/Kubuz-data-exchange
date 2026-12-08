@@ -1856,6 +1856,11 @@ fn place_extras(v: &mut ViewPlan, s: f64) {
     for seg in v.feat.loops.iter().flatten() {
         sample(seg, s, &mut obstacles);
     }
+    for ci in &v.feat.circles {
+        let (cc, e) = ([ci.c[0] * s, ci.c[1] * s], (ci.r * s + 2.0).max(2.0));
+        sample_line([cc[0] - e, cc[1]], [cc[0] + e, cc[1]], &mut obstacles);
+        sample_line([cc[0], cc[1] - e], [cc[0], cc[1] + e], &mut obstacles);
+    }
     for l in &lo.xs {
         sample_line(
             [l.p, l.from[1] * s],
@@ -2009,7 +2014,23 @@ fn place_extras(v: &mut ViewPlan, s: f64) {
                             &mut own,
                         );
                     }
-                    let free = !hit(bx, &obstacles, &boxes) && !hit(bx, &own, &[]);
+                    let n = 12;
+                    let arc: Vec<P2> = (0..=n)
+                        .map(|i| {
+                            let t = a0 + sweep * i as f64 / n as f64;
+                            [corner[0] + r * t.cos(), corner[1] + r * t.sin()]
+                        })
+                        .collect();
+                    let crosses = own.iter().chain(arc.iter()).any(|p| {
+                        boxes
+                            .iter()
+                            .any(|b| p[0] > b[0] && p[0] < b[2] && p[1] > b[1] && p[1] < b[3])
+                    }) || arc[1..n].iter().any(|p| {
+                        obstacles
+                            .iter()
+                            .any(|o| (o[0] - p[0]).abs() < 0.4 && (o[1] - p[1]).abs() < 0.4)
+                    });
+                    let free = !hit(bx, &obstacles, &boxes) && !hit(bx, &own, &[]) && !crosses;
                     if (flip == sides[0] && k == 0 && frac == 0.5) || free {
                         ang.at = at;
                         ang.box_ = bx;

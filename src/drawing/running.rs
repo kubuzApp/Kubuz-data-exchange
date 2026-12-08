@@ -237,6 +237,7 @@ pub fn layout_clear(f: &Features, s: f64, lang: text::Lang, clear: [f64; 2]) -> 
     for b in &f.bends {
         sample(&Seg::Line { a: b.a, b: b.b }, s, &mut obstacles);
     }
+    super::dims::slant_extensions(f, s, &mut obstacles);
     // The centre marks of the holes and the centre lines over the view,
     // as `draw` and the folded sheet draw them (3 mm past each end).
     for ci in &f.circles {

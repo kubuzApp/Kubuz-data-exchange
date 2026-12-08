@@ -433,6 +433,27 @@ struct Request {
     dirs: Option<Vec<P2>>,
 }
 
+/// Paper reach of a saw angle's extension line past its corner.
+const SLANT_REACH: f64 = 12.0;
+
+/// A slanted cut carries its angle on the cut line's extension past
+/// either corner: those stretches are kept free of text.
+pub(crate) fn slant_extensions(f: &Features, s: f64, out: &mut Vec<P2>) {
+    for seg in f.loops.iter().flatten() {
+        if let Seg::Line { a, b } = seg {
+            let (pa, pb) = ([a[0] * s, a[1] * s], [b[0] * s, b[1] * s]);
+            let l = dist(pa, pb);
+            let u = [(pb[0] - pa[0]) / l.max(1e-9), (pb[1] - pa[1]) / l.max(1e-9)];
+            if l < 1.0 || u[0].abs() < 0.02 || u[1].abs() < 0.02 {
+                continue;
+            }
+            let e = SLANT_REACH;
+            sample_line(pb, [pb[0] + u[0] * e, pb[1] + u[1] * e], out);
+            sample_line(pa, [pa[0] - u[0] * e, pa[1] - u[1] * e], out);
+        }
+    }
+}
+
 pub fn layout(f: &Features, blank_bends: &[BendLine], s: f64, lang: Lang) -> Layout {
     // The outline sampled on paper: the extremes come from it and nothing
     // may be written on it.
@@ -444,6 +465,7 @@ pub fn layout(f: &Features, blank_bends: &[BendLine], s: f64, lang: Lang) -> Lay
     for b in &f.bends {
         sample(&Seg::Line { a: b.a, b: b.b }, s, &mut obstacles);
     }
+    slant_extensions(f, s, &mut obstacles);
     // The holes' centre crosses and the centre lines over the view, as
     // drawn: a cross 2 mm past its hole, a line 3 mm past each end.
     let crosses = f
