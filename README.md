@@ -564,6 +564,10 @@ extension past either corner, and an angle's arc and extension lines run
 through no note, value or hole centre mark (an angle no longer lands inside
 the bar between its holes).
 
+A group the rest mostly hides on its sub-assembly sheet (wall rails under a
+roof: less of its lines in sight than one and a half times its pictured
+diagonal) is drawn seen through the others, as a wholly hidden one was.
+
 Besides the file the export describes every sheet (`sheets`): its kind
 (`flat` or `folded`), paper, scale, where the blank sits, material, every
 chain with its stations and the features that put them there, every section

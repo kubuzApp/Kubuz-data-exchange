@@ -1247,10 +1247,25 @@ pub fn write_drawings(view: &View, meta: &Meta) -> Result<DrawingsExport, String
                     Some((i, o)) => (i, o.as_slice()),
                     None => (iso, owner_row.as_slice()),
                 };
-                let shown = iso
-                    .owner
+                // Mostly hidden counts too (wall rails under a roof): less
+                // of its lines in sight than one and a half times the diagonal of its pictured box.
+                let mine = |o: usize| owner_row.get(o).is_some_and(|&r| rows[r].group == *g);
+                let in_sight: f64 = iso
+                    .polylines
                     .iter()
-                    .any(|&o| owner_row.get(o).is_some_and(|&r| rows[r].group == *g));
+                    .zip(&iso.owner)
+                    .filter(|(_, &o)| mine(o))
+                    .flat_map(|(pl, _)| pl.windows(2))
+                    .map(|w| ((w[1][0] - w[0][0]).powi(2) + (w[1][1] - w[0][1]).powi(2)).sqrt())
+                    .sum();
+                let reach: f64 = iso
+                    .boxes
+                    .iter()
+                    .enumerate()
+                    .filter(|(o, q)| mine(*o) && q[2] > q[0])
+                    .map(|(_, q)| ((q[2] - q[0]).powi(2) + (q[3] - q[1]).powi(2)).sqrt())
+                    .sum();
+                let shown = in_sight > 0.0 && in_sight >= 1.5 * reach;
                 let seen_through = (!shown).then(|| through(*g)).flatten();
                 let (iso, owner_row) = match &seen_through {
                     Some((i, o)) => (i, o.as_slice()),
