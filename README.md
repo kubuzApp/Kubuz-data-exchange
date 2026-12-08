@@ -597,6 +597,14 @@ or C section is drawn standing on its web. The pieces of a chain read the
 gaps between their rounded stations, so they add up to the overall size
 as printed.
 
+Round 21 (0.26.0): the meta takes `fixings` (`name`, `spec`, `qty`,
+`kgEach`), the anchors and bolts that come with the product, and the cover
+lists them as bought with their weight. A flight's going chain runs to the
+arrival also when the arrival is taken one rise up, so it counts a going
+per tread. A field of hexagons is called out as `26 × zeshoek SW 11,2`.
+A saw angle's arc meets its cut line, drawn on where the cut is short, and
+angle values keep off the centre lines of holes seen from the side.
+
 Besides the file the export describes every sheet (`sheets`): its kind
 (`flat` or `folded`), paper, scale, where the blank sits, material, every
 chain with its stations and the features that put them there, every section

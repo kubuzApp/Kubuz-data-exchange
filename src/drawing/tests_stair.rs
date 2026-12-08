@@ -36,7 +36,7 @@ fn a_flight_gets_its_rise_going_and_pitch() {
     let has = |k: &str, t: &str| dims.iter().any(|(a, b)| a == k && b == t);
     assert!(has("rise", "5 × 176 (=880)"), "{dims:?}");
     assert!(has("storey", "910"), "{dims:?}");
-    assert!(has("going", "4 × 275 (=1100)"), "{dims:?}");
+    assert!(has("going", "5 × 275 (=1375)"), "{dims:?}");
     assert!(has("pitch", "32,6°"), "{dims:?}");
     assert!(has("tread-width", "994"), "{dims:?}");
 }

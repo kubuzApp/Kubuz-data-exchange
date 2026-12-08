@@ -47,6 +47,8 @@ pub struct Pattern {
     pub circle: Option<f64>,
     /// Width and centre distance when the cells are slots.
     pub slot: Option<(f64, f64)>,
+    /// Sides and size across the flats when the cells are regular polygons.
+    pub gon: Option<(usize, f64)>,
     /// Every cell's centre: a grid x fastest, a circle counter-clockwise
     /// from the first hole.
     pub centres: Vec<P2>,
@@ -95,6 +97,9 @@ impl Pattern {
         }
         if let Some((w, l)) = self.slot {
             return format!("{n} × {}", slot_text(w, l, lang));
+        }
+        if let Some((sides, flats)) = self.gon {
+            return format!("{n} × {}", gon_text(sides, flats, lang));
         }
         format!(
             "{n} × {} × {}",
@@ -428,6 +433,7 @@ pub fn patterns(loops: &[Vec<Seg>]) -> Vec<Pattern> {
             cell,
             circle,
             slot,
+            gon: gon_of(members[0], &loops[members[0]]).map(|g| (g.sides, g.flats)),
             centres: order.iter().map(|&k| centres[k]).collect(),
             loops: order.iter().map(|&k| members[k]).collect(),
         });
@@ -497,6 +503,32 @@ mod tests {
         assert!((pitch[0] - 33.33).abs() < 1e-9 && (pitch[1] - 33.33).abs() < 1e-9);
         assert!((p.first()[0] - 29.5).abs() < 1e-9 && (p.cell[0] - 29.0).abs() < 1e-9);
         assert_eq!(p.cell_text(Lang::Nl), "261 × 29 × 29");
+    }
+
+    #[test]
+    fn a_row_of_hexagons_is_called_out_across_the_flats() {
+        let hex = |c: P2| -> Vec<Seg> {
+            let r = 11.2 / 3f64.sqrt();
+            let p: Vec<P2> = (0..6)
+                .map(|k| {
+                    let a = (60.0 * k as f64).to_radians();
+                    [c[0] + r * a.cos(), c[1] + r * a.sin()]
+                })
+                .collect();
+            (0..6)
+                .map(|i| Seg::Line {
+                    a: p[i],
+                    b: p[(i + 1) % 6],
+                })
+                .collect()
+        };
+        let mut loops = vec![square([500.0, 500.0], 500.0)];
+        for i in 0..8 {
+            loops.push(hex([37.5 + 75.0 * i as f64, 90.0]));
+        }
+        let p = patterns(&loops);
+        assert_eq!(p.len(), 1);
+        assert_eq!(p[0].cell_text(Lang::Nl), "8 × zeshoek SW 11,2");
     }
 
     #[test]
