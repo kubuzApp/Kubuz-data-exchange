@@ -472,6 +472,134 @@ pub fn scale(s: f64) -> String {
     }
 }
 
+/// Material names the models write in English, in the sheet's language.
+/// Whole names first, then a known lead word with what follows (a grade,
+/// a class): a name not in the table is kept as written.
+const MATERIALS: &[(&str, [&str; 3])] = &[
+    (
+        "Steel, galvanised",
+        ["Staal, verzinkt", "Steel, galvanised", "Acier galvanisé"],
+    ),
+    (
+        "Steel, coated",
+        ["Staal, gecoat", "Steel, coated", "Acier revêtu"],
+    ),
+    (
+        "Galvanised steel pipe",
+        [
+            "Verzinkte stalen buis",
+            "Galvanised steel pipe",
+            "Tube acier galvanisé",
+        ],
+    ),
+    (
+        "Aluminium composite",
+        [
+            "Aluminium sandwichpaneel",
+            "Aluminium composite",
+            "Panneau composite aluminium",
+        ],
+    ),
+    (
+        "Thermally modified timber",
+        [
+            "Thermisch gemodificeerd hout",
+            "Thermally modified timber",
+            "Bois thermo-modifié",
+        ],
+    ),
+    (
+        "Oak veneer MDF",
+        ["MDF met eikenfineer", "Oak veneer MDF", "MDF plaqué chêne"],
+    ),
+    (
+        "Walnut veneer MDF",
+        [
+            "MDF met notenfineer",
+            "Walnut veneer MDF",
+            "MDF plaqué noyer",
+        ],
+    ),
+    (
+        "White melamine",
+        ["Witte melamine", "White melamine", "Mélaminé blanc"],
+    ),
+    (
+        "Valchromat black",
+        ["Valchromat zwart", "Valchromat black", "Valchromat noir"],
+    ),
+    (
+        "Birch plywood",
+        ["Berken multiplex", "Birch plywood", "Contreplaqué bouleau"],
+    ),
+    ("Bamboo", ["Bamboe", "Bamboo", "Bambou"]),
+    (
+        "Toughened glass",
+        ["Gehard glas", "Toughened glass", "Verre trempé"],
+    ),
+    (
+        "Laminated safety glass",
+        [
+            "Gelaagd veiligheidsglas",
+            "Laminated safety glass",
+            "Verre feuilleté de sécurité",
+        ],
+    ),
+    (
+        "Laminated glass",
+        ["Gelaagd glas", "Laminated glass", "Verre feuilleté"],
+    ),
+    (
+        "Solar panel, glass-glass",
+        [
+            "Zonnepaneel glas-glas",
+            "Solar panel, glass-glass",
+            "Panneau solaire verre-verre",
+        ],
+    ),
+    ("Floor deck", ["Vloerplaat", "Floor deck", "Plancher"]),
+    ("Grating", ["Rooster", "Grating", "Caillebotis"]),
+    ("Charger", ["Laadpaal", "Charger", "Borne de recharge"]),
+    ("LED spot", ["LED-spot", "LED spot", "Spot LED"]),
+    ("Multiplex", ["Multiplex", "Plywood", "Contreplaqué"]),
+    ("Wood", ["Hout", "Wood", "Bois"]),
+    ("Chipboard", ["Spaanplaat", "Chipboard", "Aggloméré"]),
+];
+const MATERIAL_LEADS: &[(&str, [&str; 3])] = &[("Concrete", ["Beton", "Concrete", "Béton"])];
+const MATERIAL_TAILS: &[(&str, [&str; 3])] = &[(
+    ", hot-dip galvanised",
+    [
+        ", thermisch verzinkt",
+        ", hot-dip galvanised",
+        ", galvanisé à chaud",
+    ],
+)];
+
+/// A material's name in `lang`.
+pub fn material(name: &str, lang: Lang) -> String {
+    let i = match lang {
+        Lang::Nl => 0,
+        Lang::En => 1,
+        Lang::Fr => 2,
+    };
+    if let Some((_, t)) = MATERIALS.iter().find(|(k, _)| k.eq_ignore_ascii_case(name)) {
+        return t[i].to_string();
+    }
+    for (k, t) in MATERIAL_LEADS {
+        if let Some(rest) = name.strip_prefix(k) {
+            if rest.starts_with(' ') {
+                return format!("{}{rest}", t[i]);
+            }
+        }
+    }
+    for (k, t) in MATERIAL_TAILS {
+        if let Some(head) = name.strip_suffix(k) {
+            return format!("{head}{}", t[i]);
+        }
+    }
+    name.to_string()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -499,5 +627,16 @@ mod tests {
         }
         assert_eq!(Lang::parse("").unwrap().code(), "nl");
         assert!(Lang::parse("de").is_err());
+    }
+
+    #[test]
+    fn material_names_read_in_the_sheets_language() {
+        assert_eq!(material("Steel, galvanised", Lang::Nl), "Staal, verzinkt");
+        assert_eq!(material("Concrete C25/30", Lang::Fr), "Béton C25/30");
+        assert_eq!(
+            material("S235JR, hot-dip galvanised", Lang::Nl),
+            "S235JR, thermisch verzinkt"
+        );
+        assert_eq!(material("S355J2", Lang::Nl), "S355J2");
     }
 }

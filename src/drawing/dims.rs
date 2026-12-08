@@ -1745,7 +1745,12 @@ fn place_texts(ch: &mut Chain, s: f64, boxes: &mut Vec<[f64; 4]>, lines: &[[P2; 
                 Some((n, pitch)) if (gap - n as f64 * pitch).abs() <= 0.1 => {
                     format!("{n} × {} (={})", text::mm_fine(pitch), text::mm(gap))
                 }
-                _ => text::mm(gap),
+                // Each piece from the rounded stations, so a chain adds up
+                // to the overall size it spans as written.
+                _ => {
+                    let r = |x: f64| (x * 10.0).round() / 10.0;
+                    text::mm(r(stations[i + 1].t) - r(stations[i].t))
+                }
             }
         })
         .collect();

@@ -488,15 +488,28 @@ pub fn walk(pieces: &[Piece], t: f64, shown: Option<&[f64]>) -> Geometry {
         }
     }
     g.ends.push([p, add(p, m, t)]);
-    // Turn the whole section so the longest flange lies along +x with its
-    // outer skin on top, as the flat pattern shows it.
-    let longest = g
+    // Turn the whole section so its web lies along +x with its outer skin
+    // on top, as the flat pattern shows it: the flange both of whose
+    // neighbours turn the same way (a channel's or a gutter's bottom, so
+    // the section does not lie on its side), when it is at least half as
+    // long as the longest; else the longest flange.
+    let len = |f: &FlangeGeo| dims::dist(f.a, f.b);
+    let max_len = g.flanges.iter().map(len).fold(0.0, f64::max);
+    let turn_at = |piece: usize| g.corners.iter().find(|c| c.piece == piece).map(|c| c.turn);
+    let web = g
         .flanges
         .iter()
-        .max_by(|a, b| {
-            dims::dist(a.a, a.b)
-                .total_cmp(&dims::dist(b.a, b.b))
-                .then(b.piece.cmp(&a.piece))
+        .filter(|f| f.piece >= 1 && len(f) >= 0.5 * max_len)
+        .filter(|f| match (turn_at(f.piece - 1), turn_at(f.piece + 1)) {
+            (Some(a), Some(b)) => a * b > 0.0,
+            _ => false,
+        })
+        .max_by(|a, b| len(a).total_cmp(&len(b)));
+    let longest = web
+        .or_else(|| {
+            g.flanges
+                .iter()
+                .max_by(|a, b| len(a).total_cmp(&len(b)).then(b.piece.cmp(&a.piece)))
         })
         .map(|f| f.d);
     if let Some(d0) = longest {

@@ -2644,7 +2644,7 @@ pub fn sheet(
         approved: meta.approved_by.clone(),
         approved_date: meta.approved_date.clone(),
         scale: text::scale(s),
-        material: info.material.to_string(),
+        material: text::material(info.material, lang),
         thickness: match (a.wall, bar.and_then(|_| super::bar::web(solid))) {
             (Some((w, _)), _) => format!("{} mm", text::mm(w)),
             (None, _) if bar.is_some() && super::bar::hollow_wall(solid).is_some() => format!(
@@ -2695,7 +2695,11 @@ pub fn sheet(
                 text::mm(bbox[2])
             ),
         },
-        general: lang.t("deburr").to_string(),
+        general: if super::flat::metal(info.material) {
+            lang.t("deburr").to_string()
+        } else {
+            String::new()
+        },
         ..sheet::TitleValues::default()
     };
     sheet::title_values(&mut c, paper, lang, &tv);
@@ -3125,7 +3129,7 @@ pub fn sheet(
         scale_factor: s,
         origin: p.origins[0],
         blank: [bbox[0], bbox[1]],
-        material: info.material.to_string(),
+        material: text::material(info.material, lang),
         thickness: info.thickness,
         dimensions,
         bends: bend_reports,
