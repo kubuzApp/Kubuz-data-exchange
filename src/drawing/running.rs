@@ -32,6 +32,44 @@ const TAG_PITCH: f64 = 5.6;
 pub const WIDE: f64 = 0.5;
 pub const NARROW: f64 = 0.25;
 
+/// ISO 128-2 line type 04.1, the narrow long-dashed dotted line of centre
+/// lines and pitch circles: long dash 24 d, gap 3 d, dot, gap 3 d with
+/// d = 0,25 mm. Drawn with round caps, which add d/2 at each end of a dash
+/// and make the zero-length dash a dot.
+pub const CHAIN: [f64; 4] = [5.75, 1.0, 0.0, 1.0];
+
+/// Use the centre-line pattern (round caps), starting with a long dash.
+pub fn chain(c: &mut Content) {
+    c.caps_round();
+    c.dash(&CHAIN, 0.0);
+}
+
+/// Back to continuous lines with butt caps.
+pub fn unchain(c: &mut Content) {
+    c.solid();
+    c.caps_butt_joins_round();
+}
+
+/// A centre line from `a` to `b` that starts and ends with a long dash
+/// (ISO 128-2): drawn from both ends to the middle.
+pub fn centre_line(c: &mut Content, a: P2, b: P2) {
+    let m = [(a[0] + b[0]) / 2.0, (a[1] + b[1]) / 2.0];
+    chain(c);
+    c.line(a, m);
+    c.line(b, m);
+    unchain(c);
+}
+
+/// The two centre lines of a circle at `cc`, each `e` from the centre;
+/// they cross on their long dashes (ISO 128-2).
+pub fn centre_cross(c: &mut Content, cc: P2, e: f64) {
+    chain(c);
+    for d in [[1.0, 0.0], [-1.0, 0.0], [0.0, 1.0], [0.0, -1.0]] {
+        c.line(cc, [cc[0] + d[0] * e, cc[1] + d[1] * e]);
+    }
+    unchain(c);
+}
+
 #[derive(Clone, Debug)]
 pub struct Label {
     pub value: f64,
@@ -199,6 +237,23 @@ pub fn layout_clear(f: &Features, s: f64, lang: text::Lang, clear: [f64; 2]) -> 
     for b in &f.bends {
         sample(&Seg::Line { a: b.a, b: b.b }, s, &mut obstacles);
     }
+    // The centre marks of the holes and the centre lines over the view,
+    // as `draw` and the folded sheet draw them (3 mm past each end).
+    for ci in &f.circles {
+        let (cc, e) = ([ci.c[0] * s, ci.c[1] * s], (ci.r * s + 2.0).max(2.0));
+        sample_line([cc[0] - e, cc[1]], [cc[0] + e, cc[1]], &mut obstacles);
+        sample_line([cc[0], cc[1] - e], [cc[0], cc[1] + e], &mut obstacles);
+    }
+    for m in &f.marks {
+        let (a, b) = ([m[0][0] * s, m[0][1] * s], [m[1][0] * s, m[1][1] * s]);
+        let l = dist(a, b).max(1e-9);
+        let u = [(b[0] - a[0]) / l * 3.0, (b[1] - a[1]) / l * 3.0];
+        sample_line(
+            [a[0] - u[0], a[1] - u[1]],
+            [b[0] + u[0], b[1] + u[1]],
+            &mut obstacles,
+        );
+    }
     for l in &xs {
         sample_line(
             [l.p, l.from[1] * s],
@@ -228,7 +283,16 @@ pub fn layout_clear(f: &Features, s: f64, lang: text::Lang, clear: [f64; 2]) -> 
     // sheet around it is free, else in a column down the right side.
     let mut callouts = Vec::new();
     let mut groups: Vec<Group> = Vec::new();
-    for c in &f.circles {
+    // A bore through a tube shows its two holes as one circle.
+    let mut through: Vec<P2> = Vec::new();
+    for (i, c) in f.circles.iter().enumerate() {
+        if f.circles[..i]
+            .iter()
+            .any(|o| dist(o.c, c.c) < 0.05 && (o.r - c.r).abs() < 0.05)
+        {
+            through.push(c.c);
+            continue;
+        }
         let d = (c.r * 2.0 * 10.0).round() / 10.0;
         let anchor = [c.c[0] + c.r, c.c[1]];
         push_group(&mut groups, "diameter", d, (anchor, c.c));
@@ -241,11 +305,18 @@ pub fn layout_clear(f: &Features, s: f64, lang: text::Lang, clear: [f64; 2]) -> 
     for (kind, value, members) in &groups {
         let n = members.len();
         let sym = if *kind == "diameter" { "⌀" } else { "R" };
-        let t = if n > 1 {
+        let mut t = if n > 1 {
             format!("{n} × {sym}{}", text::mm(*value))
         } else {
             format!("{sym}{}", text::mm(*value))
         };
+        if *kind == "diameter"
+            && members
+                .iter()
+                .all(|m| through.iter().any(|c| dist(*c, m.1) < 0.05))
+        {
+            t = format!("{t} {}", lang.t("through"));
+        }
         let tw = font::width(&t, H);
         // The members, the one nearest the top right first: a callout
         // reads best there. The leader leaves a hole at 45°, else at
@@ -311,11 +382,7 @@ pub fn layout_clear(f: &Features, s: f64, lang: text::Lang, clear: [f64; 2]) -> 
                             continue;
                         }
                     }
-                    let from = if u[0] >= 0.0 {
-                        [at[0] - 0.8, at[1] + H / 2.0]
-                    } else {
-                        [at[0] + tw + 0.8, at[1] + H / 2.0]
-                    };
+                    let from = end;
                     placed = Some((at, from, anchor, centre));
                     break 'search;
                 }
@@ -702,9 +769,8 @@ pub fn draw(lo: &Layout, f: &Features, c: &mut Content, o: P2) {
     // Centre marks on holes.
     for ci in &f.circles {
         let cc = pm(ci.c);
-        let e = (ci.r * s + 1.5).max(2.0);
-        c.line([cc[0] - e, cc[1]], [cc[0] + e, cc[1]]);
-        c.line([cc[0], cc[1] - e], [cc[0], cc[1] + e]);
+        let e = (ci.r * s + 2.0).max(2.0);
+        centre_cross(c, cc, e);
     }
 
     // The origin of the coordinates: the view's lower-left corner.

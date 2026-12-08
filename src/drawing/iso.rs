@@ -28,6 +28,12 @@ pub struct Iso {
     /// Whether the polyline is a tangent edge (drawn thin, ISO 128-2).
     pub thin: Vec<bool>,
     pub bbox: [f64; 4],
+    /// Objects with no line in sight (inside a post, behind a plate):
+    /// the middle of their bounds, so a balloon can still point there.
+    pub hidden: Vec<(usize, P2)>,
+    /// Each object's projected bounds in the picture, hidden parts
+    /// included.
+    pub boxes: Vec<[f64; 4]>,
 }
 
 /// A view direction: where the picture plane's axes and the depth (toward
@@ -435,6 +441,16 @@ impl Scene {
     }
 
     /// How many objects were added.
+    pub fn facet_count(&self) -> usize {
+        self.facets.len()
+    }
+
+    /// The facets from `from` on hide nothing: the object last added is
+    /// glass.
+    pub fn see_through(&mut self, from: usize) {
+        self.facets.truncate(from);
+    }
+
     pub fn objects(&self) -> usize {
         self.objects
     }
@@ -1123,11 +1139,47 @@ impl Scene {
             return None;
         }
         let all: Vec<P2> = polylines.iter().flatten().copied().collect();
+        let hidden = (0..self.objects)
+            .filter(|o| !owner.contains(o))
+            .filter_map(|o| {
+                let b = self.bounds.get(o)?;
+                b[0].is_finite().then(|| {
+                    let c = [
+                        (b[0] + b[3]) / 2.0,
+                        (b[1] + b[4]) / 2.0,
+                        (b[2] + b[5]) / 2.0,
+                    ];
+                    (o, dir.project(c).0)
+                })
+            })
+            .collect();
+        let boxes = self
+            .bounds
+            .iter()
+            .map(|b| {
+                if !b[0].is_finite() {
+                    return [0.0; 4];
+                }
+                let corners: Vec<P2> = (0..8)
+                    .map(|i| {
+                        let c = [
+                            b[(i & 1) * 3],
+                            b[1 + ((i >> 1) & 1) * 3],
+                            b[2 + ((i >> 2) & 1) * 3],
+                        ];
+                        dir.project(c).0
+                    })
+                    .collect();
+                bbox_of(&corners)
+            })
+            .collect();
         Some(Iso {
             bbox: bbox_of(&all),
             polylines,
             owner,
             thin,
+            hidden,
+            boxes,
         })
     }
 }

@@ -298,7 +298,7 @@ pub fn analyse(solid: &Solid, topo: &Topology, thickness: f64) -> Result<Analysi
     // A hollow section: the outer skin is one zone that closes on itself,
     // flats joined by corners along one axis. The view names no bends for
     // it (nobody folds a tube), and its wall is the corners' difference.
-    let wall = hollow_wall(solid, &flanges, &corners);
+    let wall = hollow_wall(solid, &flanges, &corners).or_else(|| round_wall(solid, &flanges));
     if wall.is_some() {
         bends.clear();
     }
@@ -391,6 +391,45 @@ fn hollow_wall(
     (wall.is_finite() && wall > 1e-6).then_some((wall, *axis))
 }
 
+/// The wall of a round tube: outer and inner skins all cylinders about
+/// one axis, the outer radius less the inner.
+fn round_wall(solid: &Solid, flanges: &[Flange]) -> Option<(f64, P3)> {
+    if !flanges.is_empty() || !solid.bends.is_empty() {
+        return None;
+    }
+    let mut axis: Option<P3> = None;
+    let (mut ro, mut ri) = (0.0f64, f64::INFINITY);
+    for f in &solid.faces {
+        let outer = match f.role.as_str() {
+            "outerSkin" => true,
+            "innerSkin" => false,
+            _ => continue,
+        };
+        let Some(Surface::Cylinder {
+            axis: a, radius, ..
+        }) = solid.surfaces.get(f.surface)
+        else {
+            return None;
+        };
+        let a = {
+            let l = norm(*a);
+            [a[0] / l, a[1] / l, a[2] / l]
+        };
+        match axis {
+            Some(x) if dot(x, a).abs() < 0.9999 => return None,
+            None => axis = Some(a),
+            _ => {}
+        }
+        if outer {
+            ro = ro.max(*radius);
+        } else {
+            ri = ri.min(*radius);
+        }
+    }
+    let wall = ro - ri;
+    (wall.is_finite() && wall > 1e-6).then_some((wall, axis?))
+}
+
 /// The front view's frame: looking at the base flange's outer skin, the
 /// direction of greatest extent to the right.
 pub fn front_basis(solid: &Solid, a: &Analysis) -> Basis {
@@ -413,6 +452,11 @@ pub fn front_basis(solid: &Solid, a: &Analysis) -> Basis {
             if holes(best) > base_holes {
                 d = best.n;
             }
+        }
+    }
+    if a.bends.is_empty() {
+        if let Some(ax) = super::bar::axis(solid) {
+            return bar_basis(solid, ax, d);
         }
     }
     // Facets meeting at sharp folds (a faceted transition): no facet is
@@ -485,6 +529,57 @@ pub fn front_basis(solid: &Solid, a: &Analysis) -> Basis {
     }
     // Sign: along the world axis it leans to.
     let mut r = best.0;
+    let k = (0..3)
+        .max_by(|i, j| r[*i].abs().total_cmp(&r[*j].abs()))
+        .unwrap();
+    if r[k] < 0.0 {
+        r = mul(r, -1.0);
+    }
+    Basis::new(d, r)
+}
+
+/// A bar lies along the sheet, looked at where a mitre shows its true
+/// angle (the one nearest `prefer`, the face with the holes), else from
+/// the holes' side.
+fn bar_basis(solid: &Solid, ax: P3, prefer: P3) -> Basis {
+    let mut prefer = sub(prefer, mul(ax, dot(prefer, ax)));
+    if norm(prefer) < 1e-6 {
+        // A round bar: from where its holes are drilled, if any.
+        prefer = solid
+            .faces
+            .iter()
+            .filter(|f| f.role == "wall")
+            .find_map(|f| match solid.surfaces.get(f.surface) {
+                Some(Surface::Cylinder { axis, .. }) if dot(unit(*axis), ax).abs() < 1e-3 => {
+                    Some(unit(*axis))
+                }
+                _ => None,
+            })
+            .unwrap_or_else(|| crate::step::writer::any_perp(ax));
+    }
+    let mut prefer = unit(prefer);
+    if let Some((a, b)) = super::bar::section_axes(solid, ax) {
+        let snap = if dot(a, prefer).abs() >= dot(b, prefer).abs() {
+            a
+        } else {
+            b
+        };
+        prefer = if dot(snap, prefer) < 0.0 {
+            mul(snap, -1.0)
+        } else {
+            snap
+        };
+    }
+    let mitres = super::bar::mitre_views(solid, ax);
+    let mut d = mitres
+        .iter()
+        .copied()
+        .max_by(|x, y| dot(*x, prefer).abs().total_cmp(&dot(*y, prefer).abs()))
+        .unwrap_or(prefer);
+    if dot(d, prefer) < 0.0 {
+        d = mul(d, -1.0);
+    }
+    let mut r = ax;
     let k = (0..3)
         .max_by(|i, j| r[*i].abs().total_cmp(&r[*j].abs()))
         .unwrap();
@@ -572,6 +667,9 @@ pub struct ViewArrow {
     pub at: P2,
 }
 
+/// How far a centre line runs past the part, paper mm.
+const AXIS_PAST: f64 = 3.0;
+
 /// An angle dimension in a view, in view millimetres.
 #[derive(Clone, Debug)]
 pub struct AngleDim {
@@ -588,6 +686,9 @@ pub struct AngleDim {
     pub radius: f64,
     pub at: P2,
     pub box_: [f64; 4],
+    /// The `c` leg is no line of the part (a cut line's extension past
+    /// the corner): drawn as an extension line too.
+    pub c_line: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -745,6 +846,37 @@ fn minor_bound(solid: &Solid) -> f64 {
 /// Which vertices may carry a dimension: sharp (no smooth edge), not
 /// minor (no adjacent sharp edge shorter than the bound, the edges
 /// across the sheet's thickness aside).
+/// Holes on a bar's middle across its length: the middle becomes a centre
+/// line (`mids`) and their cross ordinate is not written, so no projection
+/// line runs the bar's length to it. `axis` is the view axis across the bar.
+pub(super) fn mid_holes(
+    ords: &mut Vec<super::features::Ordinate>,
+    axis: usize,
+    axis_w: P3,
+    ax: P3,
+    max: P2,
+    mids: &mut Vec<[P2; 2]>,
+) {
+    if dot(axis_w, ax).abs() > 1e-6 {
+        return;
+    }
+    let half = max[axis] / 2.0;
+    let on_mid = |o: &super::features::Ordinate| {
+        (o.value - half).abs() <= SAME
+            && o.sources.iter().all(|s| {
+                s.starts_with("circle") || s.starts_with("slot") || s.starts_with("pattern")
+            })
+    };
+    if ords.iter().any(on_mid) {
+        ords.retain(|o| !on_mid(o));
+        mids.push(if axis == 1 {
+            [[0.0, half], [max[0], half]]
+        } else {
+            [[half, 0.0], [half, max[1]]]
+        });
+    }
+}
+
 fn dimensionable(solid: &Solid, topo: &Topology, t: f64) -> (Vec<bool>, usize) {
     let bound = minor_bound(solid);
     let mut minor = 0;
@@ -954,10 +1086,28 @@ fn plan_views(
             .filter(|g| g.iter().any(|&i| p.circles[i].visible > 0.5))
             .count()
     };
+    // A bar: its axis, and the directions its mitres show true from.
+    let bar = if a.bends.is_empty() {
+        super::bar::axis(solid)
+    } else {
+        None
+    };
+    let mitre_dirs = bar
+        .map(|ax| super::bar::mitre_views(solid, ax))
+        .unwrap_or_default();
+    let mitres_facing = |b: &Basis| -> usize {
+        mitre_dirs
+            .iter()
+            .filter(|m| dot(**m, b.d).abs() > 0.9999)
+            .count()
+    };
     let mut chosen: Vec<usize> = vec![0];
     for pair in [[1usize, 2], [3, 4]] {
         let score = |i: usize| -> (usize, usize) {
-            (bends_facing(&projs[i].basis), holes_facing(&projs[i]))
+            (
+                bends_facing(&projs[i].basis) + mitres_facing(&projs[i].basis),
+                holes_facing(&projs[i]),
+            )
         };
         let (s0, s1) = (score(pair[0]), score(pair[1]));
         if s0.0 + s0.1 + s1.0 + s1.1 == 0 {
@@ -1025,8 +1175,18 @@ fn plan_views(
         // Saw cuts: where a bar or a tube ends on a mitre, the angle
         // between the cut and the long edge, at the sharp corner.
         let mut mitres: Vec<AngleDim> = Vec::new();
-        if a.bends.is_empty() && max[0].max(max[1]) >= 3.0 * max[0].min(max[1]) {
-            let long = if max[0] >= max[1] { 0 } else { 1 };
+        let bar_long = bar.and_then(|ax| {
+            if dot(ax, b.r).abs() > 0.9999 {
+                Some(0)
+            } else if dot(ax, b.u).abs() > 0.9999 {
+                Some(1)
+            } else {
+                None
+            }
+        });
+        let long_bar = bar.is_none() && max[0].max(max[1]) >= 3.0 * max[0].min(max[1]);
+        if a.bends.is_empty() && (bar_long.is_some() || long_bar) {
+            let long = bar_long.unwrap_or(if max[0] >= max[1] { 0 } else { 1 });
             let lines: Vec<(P2, P2)> = loops[0]
                 .iter()
                 .filter_map(|sg| match *sg {
@@ -1071,6 +1231,31 @@ fn plan_views(
                         radius: ANGLE_R,
                         at: [0.0, 0.0],
                         box_: [0.0; 4],
+                        c_line: false,
+                    });
+                    // The saw is set from square: the same cut against
+                    // the line square to the bar, the two adding up to 90°.
+                    let square = {
+                        let n = [-edge[1], edge[0]];
+                        if n[0] * cut[0] + n[1] * cut[1] >= 0.0 {
+                            n
+                        } else {
+                            [-n[0], -n[1]]
+                        }
+                    };
+                    // From the written tenth, so the two texts add up to 90.
+                    let rest = 90.0 - (value * 10.0).round() / 10.0;
+                    mitres.push(AngleDim {
+                        bend: 0,
+                        corner,
+                        a: square,
+                        c: cut,
+                        value: rest,
+                        text: text::deg(rest),
+                        radius: ANGLE_R,
+                        at: [0.0, 0.0],
+                        box_: [0.0; 4],
+                        c_line: false,
                     });
                 }
             }
@@ -1152,7 +1337,14 @@ fn plan_views(
             .chain(proj.hidden.iter())
             .map(|s| vec![shift_seg(s)])
             .collect();
+        feat.marks = super::project::centre_axes(solid, &proj.basis)
+            .into_iter()
+            .map(|(p, q)| [shift(p), shift(q)])
+            .collect();
         feat.max = max;
+        let mut mids: Vec<[P2; 2]> = Vec::new();
+        let round_end = super::bar::solid_round(solid)
+            && super::bar::extrusion(solid).is_some_and(|ax| dot(ax, b.d).abs() > 0.9999);
         for axis in 0..2 {
             let axis_w = if axis == 0 { b.r } else { b.u };
             let ords = if axis == 0 {
@@ -1175,8 +1367,36 @@ fn plan_views(
                             && (w - mid).abs() > (v - mid).abs()
                     })
             });
+            // A bar is its length, its section and its holes: no corner
+            // of the section or of a cut is located; looked at along the
+            // bar, only the section's size.
+            if let Some(ax) = bar {
+                let along = dot(ax, b.d).abs() > 0.9999;
+                let top = max[axis];
+                ords.retain(|o| {
+                    o.value.abs() <= SAME
+                        || (o.value - top).abs() <= SAME
+                        || o.sources.iter().any(|s| {
+                            s == "extent"
+                                || (!along
+                                    && (s.starts_with("circle")
+                                        || s.starts_with("slot")
+                                        || s.starts_with("pattern")))
+                        })
+                });
+                if !along {
+                    mid_holes(ords, axis, axis_w, ax, max, &mut mids);
+                }
+            }
+            // A bolt head or a nut seen along its axis: its diameter
+            // says it all.
+            if round_end {
+                ords.clear();
+            }
             ords.retain(|o| registry.claim(axis_w, o.value + min[axis]));
         }
+        feat.marks.extend(mids.iter().copied());
+        feat.symmetry = mids;
 
         // Bend angles and tags where the bend's axis points at the viewer.
         let mut angles = Vec::new();
@@ -1239,6 +1459,7 @@ fn plan_views(
                     radius: ANGLE_R,
                     at: [0.0, 0.0],
                     box_: [0.0; 4],
+                    c_line: false,
                 });
             }
         }
@@ -1289,8 +1510,10 @@ fn plan_views(
             (lo[2] + hi[2]) / 2.0,
         ]
     };
+    // A bar's corners are its section's and its cuts': length, section
+    // and angles say them all.
     for (vi, p) in solid.vertices.iter().enumerate() {
-        if !ok[vi] {
+        if !ok[vi] || bar.is_some() {
             continue;
         }
         let mut done: Vec<P3> = Vec::new();
@@ -1419,12 +1642,27 @@ fn plan_views(
         } else {
             b
         };
-        // Only the zone's faces: the flange between its bends.
+        // Only the zone's faces: the flange between its bends, with the
+        // walls of its holes, so a hole's rim is an edge between two
+        // faces and drawn as one.
+        let edges_of = |f: &crate::view::Face| -> Vec<usize> {
+            f.loops.iter().flatten().map(|le| le.edge).collect()
+        };
+        // The edges of the zone's holes: its faces' inner loops.
+        let zone_edges: std::collections::HashSet<usize> = solid
+            .faces
+            .iter()
+            .filter(|f| f.zone_id == fl.zone)
+            .flat_map(|f| f.loops.iter().skip(1).flatten().map(|le| le.edge))
+            .collect();
         let part = Solid {
             faces: solid
                 .faces
                 .iter()
-                .filter(|f| f.zone_id == fl.zone)
+                .filter(|f| {
+                    f.zone_id == fl.zone
+                        || (f.role == "wall" && edges_of(f).iter().any(|e| zone_edges.contains(e)))
+                })
                 .cloned()
                 .collect(),
             ..solid.clone()
@@ -1492,6 +1730,8 @@ fn plan_views(
             .map(|s| vec![shift_seg(s)])
             .collect();
         feat.max = max;
+        let bar_axis = super::bar::axis(solid);
+        let mut mids: Vec<[P2; 2]> = Vec::new();
         for axis in 0..2 {
             let axis_w = if axis == 0 { b.r } else { b.u };
             let ords = if axis == 0 {
@@ -1510,8 +1750,13 @@ fn plan_views(
                         d > SAME && d <= t + SAME && (w - mid).abs() > (v - mid).abs()
                     })
             });
+            if let Some(ax) = bar_axis {
+                mid_holes(ords, axis, axis_w, ax, max, &mut mids);
+            }
             ords.retain(|o| registry.claim(axis_w, o.value + min[axis]));
         }
+        feat.marks.extend(mids.iter().copied());
+        feat.symmetry = mids;
         // The arrow on the front view: from the viewer's side of the
         // flange's centre, out of the view's box, pointing at it.
         {
@@ -1670,43 +1915,117 @@ fn place_extras(v: &mut ViewPlan, s: f64) {
             }
         }
     }
+    // Every angle's extension line at the least radius, before any value
+    // is placed: a saw cut's two angles share a corner, and the second's
+    // line must not run through the first's value.
+    for ang in &v.angles {
+        let corner = [ang.corner[0] * s, ang.corner[1] * s];
+        // As found: an earlier layout may have turned the legs.
+        let a = if ang.c_line {
+            [-ang.a[0], -ang.a[1]]
+        } else {
+            ang.a
+        };
+        sample_line(
+            corner,
+            [
+                corner[0] + a[0] * (ANGLE_R + 2.0),
+                corner[1] + a[1] * (ANGLE_R + 2.0),
+            ],
+            &mut obstacles,
+        );
+    }
     for ang in &mut v.angles {
         let corner = [ang.corner[0] * s, ang.corner[1] * s];
         let tw = font::width(&ang.text, H);
-        let a0 = ang.a[1].atan2(ang.a[0]);
-        let mut sweep = ang.c[1].atan2(ang.c[0]) - a0;
-        while sweep > std::f64::consts::PI {
-            sweep -= std::f64::consts::TAU;
-        }
-        while sweep < -std::f64::consts::PI {
-            sweep += std::f64::consts::TAU;
-        }
-        // The value outside the arc: at its middle, else nearer one of
-        // its legs, else on a wider arc.
-        let mut r = ANGLE_R;
-        'fit: for k in 0..8 {
-            r = ANGLE_R + 4.0 * k as f64;
-            for frac in [0.5, 0.25, 0.75] {
-                let t = a0 + sweep * frac;
-                let dir = [t.cos(), t.sin()];
-                let centre = [
-                    corner[0] + dir[0] * (r + 2.5 + tw / 2.0),
-                    corner[1] + dir[1] * (r + 2.5 + H / 2.0),
-                ];
-                let at = [centre[0] - tw / 2.0, centre[1] - H / 2.0];
-                let bx = [at[0] - 0.8, at[1] - 0.8, at[0] + tw + 0.8, at[1] + H + 0.8];
-                if k == 0 && frac == 0.5 || !hit(bx, &obstacles, &boxes) {
-                    ang.at = at;
-                    ang.box_ = bx;
-                }
-                if !hit(bx, &obstacles, &boxes) {
-                    break 'fit;
+        // The same angle lies between both legs turned half round (a saw
+        // cut's angle from square, on the cut line's extension): there
+        // when the first side has no room.
+        // From the legs as found, also when an earlier layout turned them.
+        let first = if ang.c_line {
+            ([-ang.a[0], -ang.a[1]], [-ang.c[0], -ang.c[1]])
+        } else {
+            (ang.a, ang.c)
+        };
+        let legs = |flip: bool| {
+            let (a, c) = if flip {
+                ([-first.0[0], -first.0[1]], [-first.1[0], -first.1[1]])
+            } else {
+                first
+            };
+            let a0 = a[1].atan2(a[0]);
+            let mut sweep = c[1].atan2(c[0]) - a0;
+            while sweep > std::f64::consts::PI {
+                sweep -= std::f64::consts::TAU;
+            }
+            while sweep < -std::f64::consts::PI {
+                sweep += std::f64::consts::TAU;
+            }
+            (a, c, a0, sweep)
+        };
+        // The value outside the arc: at its middle, else nearer one of its
+        // legs, else on the other side, else on a wider arc.
+        let mut found: Option<(bool, f64)> = None;
+        // A narrow angle (a saw cut's angle from square) sits in the sharp
+        // corner of the cut: its value goes first on the turned side, out
+        // in the open, and may stand just past a leg.
+        let narrow = legs(false).3.abs() < 0.45;
+        let sides: [bool; 2] = if narrow { [true, false] } else { [false, true] };
+        // The preferred side up to a few rows out, then the other side,
+        // then wider on the preferred side.
+        let order = (0..4)
+            .map(|k| (sides[0], k))
+            .chain((0..8).map(|k| (sides[1], k)))
+            .chain((4..8).map(|k| (sides[0], k)));
+        'fit: for (side, k) in order {
+            let r = ANGLE_R + 4.0 * k as f64;
+            for flip in [side] {
+                let (a, cl, a0, sweep) = legs(flip);
+                let fracs: &[f64] = if narrow {
+                    &[0.5, 1.6, -0.6]
+                } else {
+                    &[0.5, 0.25, 0.75]
+                };
+                for &frac in fracs {
+                    let t = a0 + sweep * frac;
+                    let dir = [t.cos(), t.sin()];
+                    let centre = [
+                        corner[0] + dir[0] * (r + 2.5 + tw / 2.0),
+                        corner[1] + dir[1] * (r + 2.5 + H / 2.0),
+                    ];
+                    let at = [centre[0] - tw / 2.0, centre[1] - H / 2.0];
+                    let bx = [at[0] - 0.8, at[1] - 0.8, at[0] + tw + 0.8, at[1] + H + 0.8];
+                    // Its own extension line grows with the arc.
+                    let mut own = Vec::new();
+                    sample_line(
+                        corner,
+                        [corner[0] + a[0] * (r + 2.0), corner[1] + a[1] * (r + 2.0)],
+                        &mut own,
+                    );
+                    if flip {
+                        sample_line(
+                            corner,
+                            [corner[0] + cl[0] * (r + 2.0), corner[1] + cl[1] * (r + 2.0)],
+                            &mut own,
+                        );
+                    }
+                    let free = !hit(bx, &obstacles, &boxes) && !hit(bx, &own, &[]);
+                    if (flip == sides[0] && k == 0 && frac == 0.5) || free {
+                        ang.at = at;
+                        ang.box_ = bx;
+                    }
+                    if free {
+                        found = Some((flip, r));
+                        break 'fit;
+                    }
                 }
             }
-            if k == 7 {
-                r = ANGLE_R;
-            }
         }
+        let (flip, r) = found.unwrap_or((sides[0], ANGLE_R));
+        let (a, c, a0, sweep) = legs(flip);
+        ang.a = a;
+        ang.c = c;
+        ang.c_line = flip;
         ang.radius = r;
         boxes.push(ang.box_);
         // The arc and the extension line are obstacles too.
@@ -2190,7 +2509,7 @@ fn notes(a: &Analysis, minor: usize, lang: Lang) -> Vec<String> {
         }
         v.push(lang.t("angle_note").to_string());
     }
-    if minor > 0 && a.wall.is_none() {
+    if minor > 0 && a.wall.is_none() && !a.bends.is_empty() {
         v.push(lang.t("minor_note_folded").to_string());
     }
     v
@@ -2240,7 +2559,44 @@ pub fn sheet(
             }
         }
     }
-    let note_lines = notes(&a, minor, lang);
+    let bar = if a.bends.is_empty() && super::flat::metal(info.material) {
+        super::bar::axis(solid)
+    } else {
+        None
+    };
+    if let (None, Some(ax), Some(wall)) = (a.wall, bar, super::bar::hollow_wall(solid)) {
+        for v in views.iter_mut() {
+            if v.place != Place::Iso && dot(v.proj.basis.d, ax).abs() > 0.9999 {
+                v.wall = Some((wall, None));
+            }
+        }
+    }
+    let slab = if a.bends.is_empty() && super::flat::metal(info.material) {
+        super::bar::plate(solid)
+    } else {
+        None
+    };
+    // A disc, nut or foot: its length along its axis.
+    let ext_t = super::bar::extrusion(solid).map(|d| super::bar::length(solid, d));
+    let plate_t = if a.bends.is_empty() {
+        super::bar::plate(solid).map(|p| p.1)
+    } else {
+        None
+    };
+    let note_lines = if bar.is_some() {
+        vec![lang.t("bar_note").to_string()]
+    } else if slab.is_some() {
+        Vec::new()
+    } else {
+        notes(&a, minor, lang)
+    };
+    let mut note_lines = note_lines;
+    if let Some(m) = info.mirror_of {
+        note_lines.insert(
+            0,
+            format!("{}.", lang.t("mirror_of").replace("{}", &m.to_string())),
+        );
+    }
     let p = plan(
         &mut views,
         &note_lines,
@@ -2268,18 +2624,56 @@ pub fn sheet(
         approved_date: meta.approved_date.clone(),
         scale: text::scale(s),
         material: info.material.to_string(),
-        thickness: match a.wall {
-            Some((w, _)) => format!("{} mm", text::mm(w)),
-            None if info.thickness > 0.0 => format!("{} mm", text::mm(info.thickness)),
-            None => String::new(),
+        thickness: match (a.wall, bar.and_then(|_| super::bar::web(solid))) {
+            (Some((w, _)), _) => format!("{} mm", text::mm(w)),
+            (None, _) if bar.is_some() && super::bar::hollow_wall(solid).is_some() => format!(
+                "{} mm",
+                text::mm(super::bar::hollow_wall(solid).unwrap_or(0.0))
+            ),
+            (None, _) if plate_t.is_some() => {
+                format!("{} mm", text::mm(plate_t.unwrap_or(0.0)))
+            }
+            (None, _) if info.thickness > 0.0 => format!("{} mm", text::mm(info.thickness)),
+            (None, Some(w)) => format!("{} mm", text::mm(w)),
+            // Glass, wood or stone: its smallest size.
+            (None, None) if !super::flat::metal(info.material) => {
+                format!("{} mm", text::mm(super::order_size(solid)[2]))
+            }
+            // A solid bar: across its section (a flat's thickness, a
+            // round's diameter), never its length.
+            (None, None) if bar.is_some() => format!(
+                "{} mm",
+                text::mm(bar.map_or(0.0, |ax| super::bar::section_min(solid, ax)))
+            ),
+            (None, None) if ext_t.is_some() => format!("{} mm", text::mm(ext_t.unwrap_or(0.0))),
+            (None, None) => String::new(),
         },
-        weight: info.weight.map(super::lists::kg).unwrap_or_default(),
-        extents: format!(
-            "{} × {} × {}",
-            text::mm(bbox[0]),
-            text::mm(bbox[1]),
-            text::mm(bbox[2])
-        ),
+        weight: info
+            .weight
+            .map(|w| format!("{} kg", super::lists::kg(w)))
+            .unwrap_or_default(),
+        extents: match (bar, slab) {
+            (Some(ax), _) => format!(
+                "{}, {} = {}",
+                super::bar::section_name(
+                    solid,
+                    ax,
+                    a.wall
+                        .map(|w| w.0)
+                        .or_else(|| super::bar::hollow_wall(solid)),
+                    lang
+                ),
+                lang.t("bar_length"),
+                text::mm(super::bar::length(solid, ax))
+            ),
+            (None, Some((n, t))) => super::bar::plate_label(solid, n, t, lang),
+            (None, None) => format!(
+                "{} × {} × {}",
+                text::mm(bbox[0]),
+                text::mm(bbox[1]),
+                text::mm(bbox[2])
+            ),
+        },
         general: lang.t("deburr").to_string(),
         ..sheet::TitleValues::default()
     };
@@ -2376,6 +2770,10 @@ pub fn sheet(
                 }
                 run.clear();
             };
+            // A line drawn twice (the two faces of a thin wall give the
+            // same edge, once each way) goes out once: a dashed line back
+            // over itself fills its own gaps.
+            let mut seen: Vec<(P2, P2)> = Vec::new();
             for seg in segs {
                 match *seg {
                     Seg::Line { a, b } => {
@@ -2383,6 +2781,16 @@ pub fn sheet(
                         if dist(pa, pb) <= 0.02 {
                             continue;
                         }
+                        // Only lines long against the tolerance: the short
+                        // steps of a sampled ellipse are no repeats.
+                        let tol = (dist(pa, pb) / 4.0).min(0.25);
+                        if seen.iter().any(|&(x, y)| {
+                            (dist(x, pa) < tol && dist(y, pb) < tol)
+                                || (dist(x, pb) < tol && dist(y, pa) < tol)
+                        }) {
+                            continue;
+                        }
+                        seen.push((pa, pb));
                         if run.last().is_some_and(|l| dist(*l, pa) > 1e-6) {
                             flush(c, &mut run);
                         }
@@ -2417,10 +2825,57 @@ pub fn sheet(
         // edges of the part.
         c.width(NARROW * 0.7);
         c.stroke_gray(0.6);
-        draw(&mut c, &view.proj.smooth);
+        // A tangent line closer than a line's width or two to an outline
+        // (the round corners of a thin tube's side) only greys the edge.
+        let near = 0.7 / sv;
+        let hugs = |a: P2, b: P2| {
+            view.proj.visible.iter().any(|v| match *v {
+                Seg::Line { a: p, b: q } => {
+                    let d = [q[0] - p[0], q[1] - p[1]];
+                    let l = d[0].hypot(d[1]);
+                    l > 1e-9
+                        && [a, b].iter().all(|x| {
+                            let w = [x[0] - p[0], x[1] - p[1]];
+                            let t = (w[0] * d[0] + w[1] * d[1]) / (l * l);
+                            (-0.01..=1.01).contains(&t)
+                                && (w[0] * d[1] - w[1] * d[0]).abs() / l < near
+                        })
+                }
+                _ => false,
+            })
+        };
+        let tangents: Vec<Seg> = view
+            .proj
+            .smooth
+            .iter()
+            .filter(|sg| !matches!(**sg, Seg::Line { a, b } if hugs(a, b)))
+            .cloned()
+            .collect();
+        draw(&mut c, &tangents);
         c.stroke_gray(0.0);
         c.width(if i == iso { NARROW } else { WIDE });
         draw(&mut c, &view.proj.visible);
+        if i != iso {
+            // The axis of a round bar or tube: a centre line a little
+            // past the part at both ends.
+            c.width(NARROW);
+            let axes = super::project::centre_axes(solid, &view.proj.basis)
+                .into_iter()
+                .map(|(a, b)| (pm(shift(a)), pm(shift(b))))
+                .chain(view.feat.symmetry.iter().map(|m| (pm(m[0]), pm(m[1]))));
+            for (pa, pb) in axes {
+                let len = dist(pa, pb);
+                if len < 1e-6 {
+                    continue;
+                }
+                let u = [(pb[0] - pa[0]) / len, (pb[1] - pa[1]) / len];
+                dims::centre_line(
+                    &mut c,
+                    [pa[0] - u[0] * AXIS_PAST, pa[1] - u[1] * AXIS_PAST],
+                    [pb[0] + u[0] * AXIS_PAST, pb[1] + u[1] * AXIS_PAST],
+                );
+            }
+        }
         if i == iso {
             // A pictorial needs no name; only its scale when it differs.
             let title = if (sv - s).abs() > 1e-9 {
@@ -2428,7 +2883,26 @@ pub fn sheet(
             } else {
                 String::new()
             };
-            c.text([o[0], o[1] - 2.0 - 3.5], 3.5, 0.0, &title);
+            // Under the picture's lowest point, so a slanted picture keeps
+            // its scale beside it, not in the empty corner of its box.
+            let low = view
+                .proj
+                .visible
+                .iter()
+                .flat_map(|sg| {
+                    let (a, b) = super::features::ends(sg);
+                    [a, b]
+                })
+                .map(|pt| pm(shift(pt)))
+                .min_by(|a, b| a[1].total_cmp(&b[1]))
+                .unwrap_or(o);
+            let tw = font::width(&title, 3.5);
+            c.text(
+                [(low[0] - tw / 2.0).max(o[0]), low[1] - 2.0 - 3.5],
+                3.5,
+                0.0,
+                &title,
+            );
             view_reports.push(ViewReport {
                 name: Place::Iso.name(),
                 r: view.proj.basis.r,
@@ -2482,6 +2956,15 @@ pub fn sheet(
                     corner[1] + ang.a[1] * (r + 2.0),
                 ],
             );
+            if ang.c_line {
+                c.line(
+                    corner,
+                    [
+                        corner[0] + ang.c[0] * (r + 2.0),
+                        corner[1] + ang.c[1] * (r + 2.0),
+                    ],
+                );
+            }
             let a0 = ang.a[1].atan2(ang.a[0]).to_degrees();
             let a1 = ang.c[1].atan2(ang.c[0]).to_degrees();
             let mut sweep = a1 - a0;

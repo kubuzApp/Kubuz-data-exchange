@@ -444,6 +444,35 @@ pub fn layout(f: &Features, blank_bends: &[BendLine], s: f64, lang: Lang) -> Lay
     for b in &f.bends {
         sample(&Seg::Line { a: b.a, b: b.b }, s, &mut obstacles);
     }
+    // The holes' centre crosses and the centre lines over the view, as
+    // drawn: a cross 2 mm past its hole, a line 3 mm past each end.
+    let crosses = f
+        .circles
+        .iter()
+        .map(|ci| (ci.c, ci.r))
+        .chain(f.pockets.iter().map(|p| (p.c, p.r)))
+        .chain(
+            f.patterns
+                .iter()
+                .filter(|p| p.count() <= MARKED_HOLES)
+                .filter_map(|p| p.circle.map(|r| (p, r)))
+                .flat_map(|(p, r)| p.centres.iter().map(move |c| (*c, r))),
+        );
+    for (c, r) in crosses {
+        let (cc, e) = ([c[0] * s, c[1] * s], (r * s + 2.0).max(2.0));
+        sample_line([cc[0] - e, cc[1]], [cc[0] + e, cc[1]], &mut obstacles);
+        sample_line([cc[0], cc[1] - e], [cc[0], cc[1] + e], &mut obstacles);
+    }
+    for m in &f.marks {
+        let (a, b) = ([m[0][0] * s, m[0][1] * s], [m[1][0] * s, m[1][1] * s]);
+        let l = dist(a, b).max(1e-9);
+        let u = [(b[0] - a[0]) / l * 3.0, (b[1] - a[1]) / l * 3.0];
+        sample_line(
+            [a[0] - u[0], a[1] - u[1]],
+            [b[0] + u[0], b[1] + u[1]],
+            &mut obstacles,
+        );
+    }
     let mut boxes: Vec<[f64; 4]> = Vec::new();
     let mut chains: Vec<Chain> = Vec::new();
 
@@ -458,7 +487,12 @@ pub fn layout(f: &Features, blank_bends: &[BendLine], s: f64, lang: Lang) -> Lay
     // Above and right: holes.
     type Rows = Vec<(&'static str, Vec<Station>)>;
     let mut per_axis: Vec<(P2, P2, f64, f64, Rows, Rows)> = Vec::new();
+    // A disc says everything with its diameter.
+    let disc = matches!(f.loops.as_slice(), [lp] if matches!(lp.as_slice(), [Seg::Circle { .. }]));
     for axis in 0..2usize {
+        if disc {
+            break;
+        }
         let n: P2 = if axis == 0 { [1.0, 0.0] } else { [0.0, 1.0] };
         let e: P2 = if axis == 0 { [0.0, 1.0] } else { [1.0, 0.0] };
         let ords = if axis == 0 { &f.xs } else { &f.ys };
@@ -470,6 +504,8 @@ pub fn layout(f: &Features, blank_bends: &[BendLine], s: f64, lang: Lang) -> Lay
         // (or left) edge are dimensioned on that side, so no extension
         // line runs across the part to the far side.
         let mut hole_near: Vec<Station> = Vec::new();
+        // Copies of stations shared by both halves, for the near side.
+        let mut split_near: Vec<Station> = Vec::new();
         let half = f.max[1 - axis] / 2.0;
         let mut out_st: Vec<Station> = Vec::new();
         for o in ords {
@@ -511,7 +547,27 @@ pub fn layout(f: &Features, blank_bends: &[BendLine], s: f64, lang: Lang) -> Lay
                 });
             } else if is_hole {
                 let run = field_run(f, &sources, axis, o.value);
-                let near = o.points.iter().all(|p| dot(*p, e) < half - SAME);
+                let lower = |p: &&P2| dot(**p, e) < half - SAME;
+                let near = o.points.iter().all(|p| lower(&p));
+                // Holes at one height on both halves (a hinge cup left,
+                // a handle hole right) are each set out on their own side.
+                let both = !near && o.points.iter().any(|p| lower(&p));
+                if both {
+                    let low = o
+                        .points
+                        .iter()
+                        .filter(lower)
+                        .max_by(|a, b| (-dot(**a, e)).total_cmp(&(-dot(**b, e))));
+                    if let Some(&from) = low {
+                        split_near.push(Station {
+                            t: o.value,
+                            from,
+                            sources: sources.clone(),
+                            no_gap: false,
+                            run,
+                        });
+                    }
+                }
                 let st = Station {
                     t: o.value,
                     from: pick(if near { -1.0 } else { 1.0 }),
@@ -533,6 +589,12 @@ pub fn layout(f: &Features, blank_bends: &[BendLine], s: f64, lang: Lang) -> Lay
                     run: None,
                 });
             }
+        }
+        // The copies join a near chain of its own holes; alone they
+        // would only repeat the far chain.
+        if !hole_near.is_empty() {
+            hole_near.append(&mut split_near);
+            hole_near.sort_by(|a, b| a.t.total_cmp(&b.t));
         }
         let mut below: Vec<(&'static str, Vec<Station>)> = Vec::new();
         if !hole_near.is_empty() {
@@ -589,8 +651,17 @@ pub fn layout(f: &Features, blank_bends: &[BendLine], s: f64, lang: Lang) -> Lay
             for (kind, st) in rows {
                 let mut st = st.clone();
                 let (a, b) = end_stations(&outline, *n, *e, side, s, *lo, *hi);
-                st.insert(0, a);
-                st.push(b);
+                // Holes that all lie in one half along the chain are set
+                // out from that half's edge only (no closed chain, ISO
+                // 129-1); the overall size gives the rest.
+                let mid = (*lo + *hi) / 2.0;
+                let hole = *kind == "hole";
+                if !(hole && st.iter().all(|x| x.t > mid + SAME)) {
+                    st.insert(0, a);
+                }
+                if !(hole && st.iter().all(|x| x.t < mid - SAME)) {
+                    st.push(b);
+                }
                 let ch = place_chain(kind, *n, *e, side, line, st, s, boxes, hard);
                 line += SPACING + chain_rise(&ch);
                 let own = chain_lines(&ch, s);
@@ -793,7 +864,17 @@ pub fn layout(f: &Features, blank_bends: &[BendLine], s: f64, lang: Lang) -> Lay
     let h = f.max[1] * s;
     let mut callouts = Vec::new();
     let mut groups: Vec<Group> = Vec::new();
-    for c in &f.circles {
+    // A bore through a tube shows its two holes as one circle: one
+    // member, called out as through.
+    let mut through: Vec<P2> = Vec::new();
+    for (i, c) in f.circles.iter().enumerate() {
+        let twin = f.circles[..i]
+            .iter()
+            .any(|o| dist(o.c, c.c) < 0.05 && (o.r - c.r).abs() < 0.05);
+        if twin {
+            through.push(c.c);
+            continue;
+        }
         let d = (c.r * 2.0 * 10.0).round() / 10.0;
         let anchor = [c.c[0] + c.r, c.c[1]];
         push_group(&mut groups, "diameter", d, (anchor, c.c));
@@ -812,11 +893,18 @@ pub fn layout(f: &Features, blank_bends: &[BendLine], s: f64, lang: Lang) -> Lay
         .map(|(kind, value, members)| {
             let n = members.len();
             let sym = if kind == "diameter" { "⌀" } else { "R" };
-            let text = if n > 1 {
+            let mut text = if n > 1 {
                 format!("{n} × {sym}{}", text::mm(value))
             } else {
                 format!("{sym}{}", text::mm(value))
             };
+            if kind == "diameter"
+                && members
+                    .iter()
+                    .all(|m| through.iter().any(|c| dist(*c, m.1) < 0.05))
+            {
+                text = format!("{text} {}", lang.t("through"));
+            }
             Request {
                 kind,
                 value,
@@ -828,6 +916,37 @@ pub fn layout(f: &Features, blank_bends: &[BendLine], s: f64, lang: Lang) -> Lay
             }
         })
         .collect();
+    // Blind bores of one size and depth share a callout.
+    type PocketGroup = (f64, f64, Vec<(P2, P2)>);
+    let mut pockets: Vec<PocketGroup> = Vec::new();
+    for p in &f.pockets {
+        let d = (p.r * 20.0).round() / 10.0;
+        let m = ([p.c[0] + p.r, p.c[1]], p.c);
+        match pockets
+            .iter_mut()
+            .find(|g| (g.0 - d).abs() < 1e-9 && (g.1 - p.depth).abs() < 1e-6)
+        {
+            Some(g) => g.2.push(m),
+            None => pockets.push((d, p.depth, vec![m])),
+        }
+    }
+    for (d, depth, members) in pockets {
+        let n = members.len();
+        let head = if n > 1 {
+            format!("{n} × ⌀{}", text::mm(d))
+        } else {
+            format!("⌀{}", text::mm(d))
+        };
+        requests.push(Request {
+            kind: "diameter",
+            value: d,
+            count: n,
+            text: format!("{head} {} {}", lang.t("depth"), text::mm(depth)),
+            note: None,
+            members,
+            dirs: None,
+        });
+    }
     // Slots of one size share a callout; the leader lands on the far
     // end of the one nearest the top right.
     // Width, length between the end centres, and each slot's end centres
@@ -999,11 +1118,7 @@ pub fn layout(f: &Features, blank_bends: &[BendLine], s: f64, lang: Lang) -> Lay
                     if !leader_clear(tip, end, strict) {
                         continue;
                     }
-                    let from = if u[0] >= 0.0 {
-                        [at[0] - 0.8, at[1] + H / 2.0]
-                    } else {
-                        [at[0] + tw + 0.8, at[1] + H / 2.0]
-                    };
+                    let from = end;
                     placed = Some((at, from));
                     break 'leader;
                 }
@@ -1035,7 +1150,23 @@ pub fn layout(f: &Features, blank_bends: &[BendLine], s: f64, lang: Lang) -> Lay
                     {
                         continue;
                     }
-                    for elbow in [None, Some([w + 2.0, from[1]])] {
+                    // Level from the text, then to the feature at a
+                    // multiple of 15° (the straight line only when it
+                    // already is one).
+                    let dy = (from[1] - pc[1]).abs();
+                    let straight = (from[1] - pc[1]).atan2(from[0] - pc[0]).to_degrees().abs();
+                    let on_15 = |a: f64| (a - 15.0 * (a / 15.0).round()).abs() < 0.5;
+                    let mut elbows: Vec<Option<P2>> = Vec::new();
+                    if on_15(straight) {
+                        elbows.push(None);
+                    }
+                    for deg in [45.0_f64, 60.0, 30.0, 75.0, 15.0, 90.0] {
+                        let x = pc[0] + dy / deg.to_radians().tan();
+                        if x >= pc[0] - 1e-9 && x <= from[0] - 1.0 {
+                            elbows.push(Some([x, from[1]]));
+                        }
+                    }
+                    for elbow in elbows {
                         let start = elbow.unwrap_or(from);
                         let d = dist(start, pc).max(1e-9);
                         let tip = [
@@ -1607,7 +1738,8 @@ fn place_texts(ch: &mut Chain, s: f64, boxes: &mut Vec<[f64; 4]>, lines: &[[P2; 
     // isotonic regression on the slack; a value over a forbidden
     // interval is pinned beside it and the rest solved again.
     let pref: Vec<f64> = order.iter().map(|&i| local(mids[i])[0]).collect();
-    let widths: Vec<f64> = order.iter().map(|&i| tws[i] + 0.8).collect();
+    // A space of about one digit between two values, so they read apart.
+    let widths: Vec<f64> = order.iter().map(|&i| tws[i] + 2.0).collect();
     let mut target = pref.clone();
     let mut weight = vec![1.0; count];
     let mut tried: Vec<u8> = vec![0; count];
@@ -1968,26 +2100,30 @@ pub fn draw(lo: &Layout, f: &Features, c: &mut Content, o: P2) {
 
     // Centre marks on holes, the holes of a field included when there
     // are few enough for the marks to read.
-    let marks = f.circles.iter().map(|ci| (ci.c, ci.r)).chain(
-        f.patterns
-            .iter()
-            .filter(|p| p.count() <= MARKED_HOLES)
-            .filter_map(|p| p.circle.map(|r| (p, r)))
-            .flat_map(|(p, r)| p.centres.iter().map(move |c| (*c, r))),
-    );
+    let marks = f
+        .circles
+        .iter()
+        .map(|ci| (ci.c, ci.r))
+        .chain(f.pockets.iter().map(|p| (p.c, p.r)))
+        .chain(
+            f.patterns
+                .iter()
+                .filter(|p| p.count() <= MARKED_HOLES)
+                .filter_map(|p| p.circle.map(|r| (p, r)))
+                .flat_map(|(p, r)| p.centres.iter().map(move |c| (*c, r))),
+        );
     for (centre, r) in marks {
         let cc = pm(centre);
-        let e = (r * s + 1.5).max(2.0);
-        c.line([cc[0] - e, cc[1]], [cc[0] + e, cc[1]]);
-        c.line([cc[0], cc[1] - e], [cc[0], cc[1] + e]);
+        let e = (r * s + 2.0).max(2.0);
+        super::running::centre_cross(c, cc, e);
     }
 
     // Pitch circles (ISO 128-24 long-dashed dotted narrow line) and the
     // angle of the first hole.
     for p in &lo.polars {
-        c.dash(&[6.0, 1.0, 0.75, 1.0], 0.0);
+        super::running::chain(c);
         c.circle(pp(p.centre), p.r);
-        c.solid();
+        super::running::unchain(c);
         if let Some(a) = &p.angle {
             c.line(pp(a.base[0]), pp(a.base[1]));
             c.line(pp(a.ray[0]), pp(a.ray[1]));
@@ -2072,32 +2208,97 @@ pub fn draw(lo: &Layout, f: &Features, c: &mut Content, o: P2) {
     }
 
     // Bend lines, extended past the outline, their notes and tags.
+    // A bend line and its leader run behind a dimension's value: broken
+    // round it, never through it.
+    let broken = |c: &mut Content, a: P2, b: P2| {
+        for (u, v) in gaps(a, b, &lo.boxes) {
+            c.line(pp(u), pp(v));
+        }
+    };
     for t in &lo.tags {
-        c.line(pp(t.line[0]), pp(t.line[1]));
+        broken(c, t.line[0], t.line[1]);
         if let Some((note, at, angle)) = &t.note {
             c.text(pp(*at), H, *angle, note);
         }
         if !t.shown {
             continue;
         }
-        let at = pp(t.at);
-        let far = pp(t.line[1]);
-        let d = [at[0] - far[0], at[1] - far[1]];
+        let far = t.line[1];
+        let d = [t.at[0] - far[0], t.at[1] - far[1]];
         let l = (d[0] * d[0] + d[1] * d[1]).sqrt();
         if l > TAG_R + 0.6 {
             let u = [d[0] / l, d[1] / l];
-            c.line(far, add(at, u, -TAG_R));
+            broken(c, far, add(t.at, u, -TAG_R));
         }
+        let at = pp(t.at);
         c.circle(at, TAG_R);
         c.text_centred(at[0], at[1] - H / 2.0 + 0.2, H - 0.4, &t.nr.to_string());
     }
     c.restore();
 }
 
+/// The pieces of segment `a`-`b` outside every box, a little margin
+/// kept round each.
+fn gaps(a: P2, b: P2, boxes: &[[f64; 4]]) -> Vec<(P2, P2)> {
+    const PAD: f64 = 0.5;
+    let d = [b[0] - a[0], b[1] - a[1]];
+    let mut cuts: Vec<(f64, f64)> = boxes
+        .iter()
+        .filter_map(|bx| {
+            let (mut t0, mut t1) = (0.0f64, 1.0f64);
+            for (p, q) in [
+                (-d[0], a[0] - (bx[0] - PAD)),
+                (d[0], (bx[2] + PAD) - a[0]),
+                (-d[1], a[1] - (bx[1] - PAD)),
+                (d[1], (bx[3] + PAD) - a[1]),
+            ] {
+                if p.abs() < 1e-12 {
+                    if q < 0.0 {
+                        return None;
+                    }
+                } else {
+                    let r = q / p;
+                    if p < 0.0 {
+                        t0 = t0.max(r);
+                    } else {
+                        t1 = t1.min(r);
+                    }
+                }
+            }
+            (t1 - t0 > 1e-9).then_some((t0, t1))
+        })
+        .collect();
+    cuts.sort_by(|x, y| x.0.total_cmp(&y.0));
+    let at = |t: f64| [a[0] + d[0] * t, a[1] + d[1] * t];
+    let mut out = Vec::new();
+    let mut from = 0.0;
+    for (t0, t1) in cuts {
+        if t0 > from + 1e-9 {
+            out.push((at(from), at(t0)));
+        }
+        from = from.max(t1);
+    }
+    if from < 1.0 - 1e-9 {
+        out.push((at(from), at(1.0)));
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::dxf::blank::{Blank, Seg};
+
+    #[test]
+    fn a_line_is_broken_round_a_value() {
+        let g = gaps([0.0, 0.0], [10.0, 0.0], &[[4.0, -1.0, 6.0, 1.0]]);
+        assert_eq!(g.len(), 2);
+        assert!((g[0].1[0] - 3.5).abs() < 1e-9 && (g[1].0[0] - 6.5).abs() < 1e-9);
+        assert_eq!(
+            gaps([0.0, 5.0], [10.0, 5.0], &[[4.0, -1.0, 6.0, 1.0]]).len(),
+            1
+        );
+    }
 
     #[test]
     fn chains_run_from_edge_to_edge() {
@@ -2155,7 +2356,8 @@ mod tests {
             .find(|c| c.kind == "hole" && c.n[0] == 1.0)
             .unwrap();
         let values: Vec<f64> = hole.texts.iter().map(|t| t.value).collect();
-        assert_eq!(values, vec![12.0, 38.0]);
+        // The hole lies in the left half: set out from the left edge only.
+        assert_eq!(values, vec![12.0]);
         let outline = lo
             .chains
             .iter()
@@ -2169,5 +2371,56 @@ mod tests {
         let mut c = Content::new();
         draw(&lo, &f, &mut c, [50.0, 100.0]);
         assert!(c.as_str().contains(" Tj ET"));
+    }
+
+    #[test]
+    fn holes_near_the_right_edge_are_set_out_from_it() {
+        let rect = |w: f64, h: f64| {
+            vec![
+                Seg::Line {
+                    a: [0.0, 0.0],
+                    b: [w, 0.0],
+                },
+                Seg::Line {
+                    a: [w, 0.0],
+                    b: [w, h],
+                },
+                Seg::Line {
+                    a: [w, h],
+                    b: [0.0, h],
+                },
+                Seg::Line {
+                    a: [0.0, h],
+                    b: [0.0, 0.0],
+                },
+            ]
+        };
+        let blank = Blank {
+            zones: vec![],
+            loops: vec![
+                rect(245.0, 120.0),
+                vec![Seg::Circle {
+                    c: [155.0, 60.0],
+                    r: 7.0,
+                }],
+                vec![Seg::Circle {
+                    c: [210.0, 60.0],
+                    r: 7.0,
+                }],
+            ],
+            bends: vec![],
+            min: [0.0, 0.0],
+            max: [245.0, 120.0],
+            ..Default::default()
+        };
+        let f = super::super::features::features(&blank);
+        let lo = layout(&f, &[], 1.0, Lang::Nl);
+        let hole = lo
+            .chains
+            .iter()
+            .find(|c| c.kind == "hole" && c.n[0] == 1.0)
+            .unwrap();
+        let values: Vec<f64> = hole.texts.iter().map(|t| t.value).collect();
+        assert_eq!(values, vec![55.0, 35.0]);
     }
 }

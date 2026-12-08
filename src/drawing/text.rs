@@ -211,6 +211,37 @@ const LABELS: &[(&str, [&str; 3])] = &[
         ],
     ),
     (
+        "bar_note",
+        [
+            "Lengte over de lange punten. Zaaghoek t.o.v. de lengte en t.o.v. haaks. Gaten vanaf de linker kopse kant.",
+            "Length over the long points. Saw angle to the length and to square. Holes from the left end.",
+            "Longueur aux pointes longues. Angle de coupe par rapport à la longueur et à l'équerre. Trous depuis l'extrémité gauche.",
+        ],
+    ),
+    ("bar_flat", ["Platstaal", "Flat bar", "Plat"]),
+    ("bar_square", ["Vierkant staal", "Square bar", "Carré"]),
+    ("bar_round", ["Rond staal", "Round bar", "Rond"]),
+    ("bar_tube", ["Buis", "Tube", "Tube"]),
+    ("bar_box", ["Koker", "Hollow section", "Tube carré"]),
+    ("bar_angle", ["Hoekstaal", "Angle", "Cornière"]),
+    ("bar_channel", ["U-profiel", "Channel", "Profilé U"]),
+    ("bar_section", ["Profiel", "Section", "Profilé"]),
+    ("bar_length", ["L", "L", "L"]),
+    ("stair_treads", ["Treden", "Treads", "Marches"]),
+    ("stair_rise", ["optrede", "rise", "hauteur de marche"]),
+    ("stair_going", ["aantrede", "going", "giron"]),
+    ("stair_pitch", ["hellingshoek", "pitch", "pente"]),
+    ("stair_step", ["staplengte", "step length", "pas"]),
+    ("stair_tread", ["trede", "tread", "marche"]),
+    (
+        "stair_note",
+        [
+            "Treden genummerd van onder naar boven langs de looplijn (DIN 18065). Optrede bovenkant tot bovenkant, aantrede neus tot neus.",
+            "Treads numbered from the bottom along the walking line (DIN 18065). Rise top to top, going nosing to nosing.",
+            "Marches numérotées du bas le long de la ligne de foulée (DIN 18065). Hauteur dessus à dessus, giron nez à nez.",
+        ],
+    ),
+    (
         "radius_note",
         ["Binnenradius plooien", "Inside bend radius", "Rayon intérieur des plis"],
     ),
@@ -236,6 +267,7 @@ const LABELS: &[(&str, [&str; 3])] = &[
     ("assembly", ["SAMENSTELLING", "ASSEMBLY", "ENSEMBLE"]),
     ("sub_assembly", ["DEELSAMENSTELLING", "SUB-ASSEMBLY", "SOUS-ENSEMBLE"]),
     ("sub_assembly_title", ["Deelsamenstelling", "Sub-assembly", "Sous-ensemble"]),
+    ("sub_assemblies", ["Deelsamenstellingen", "Sub-assemblies", "Sous-ensembles"]),
     ("detail_view", ["DETAIL", "DETAIL", "DÉTAIL"]),
     ("callout_sheet", ["blad {}", "sheet {}", "feuille {}"]),
     (
@@ -273,6 +305,8 @@ const LABELS: &[(&str, [&str; 3])] = &[
     ("parts_total", ["Stuks in totaal", "Parts in total", "Pièces au total"]),
     ("unique_parts", ["Unieke stukken", "Unique parts", "Pièces uniques"]),
     ("total_weight", ["Totaal gewicht", "Total weight", "Poids total"]),
+    ("unweighed_short", ["zonder {} st.", "without {} pcs", "sans {} pcs"]),
+    ("unweighed", ["{} st. zonder gewicht niet meegeteld", "{} pcs without weight not counted", "{} pcs sans poids non comptées"]),
     ("total", ["Totaal", "Total", "Total"]),
     ("cut_length", ["Snijlengte", "Cut length", "Long. de coupe"]),
     ("holes", ["Gaten", "Holes", "Trous"]),
@@ -284,11 +318,36 @@ const LABELS: &[(&str, [&str; 3])] = &[
     ("bends_total", ["plooien in totaal", "bends in total", "plis au total"]),
     ("tool", ["Gereedschap", "Tool", "Outil"]),
     ("pieces", ["stuks", "pcs", "pièces"]),
+    ("positions", ["posities", "positions", "positions"]),
     ("mirror_of", ["Spiegelbeeld van pos {}", "Mirror image of pos {}", "Image miroir de la pos {}"]),
     ("route_laser", ["Laser", "Laser", "Laser"]),
     ("route_bend", ["Laser + plooien", "Laser + bending", "Laser + pliage"]),
     ("route", ["Route", "Route", "Gamme"]),
     ("folded_part", ["geplooid stuk", "folded part", "pièce pliée"]),
+    (
+        "stair_arrival_assumed",
+        [
+            "aankomst aangenomen één optrede boven trede {}",
+            "arrival taken one rise above tread {}",
+            "arrivée prise une hauteur de marche au-dessus de la marche {}",
+        ],
+    ),
+    (
+        "stair_storey",
+        [
+            "Verdiepingshoogte (vloer tot aankomst):",
+            "Floor-to-floor height (floor to arrival):",
+            "Hauteur d'étage (sol à l'arrivée) :",
+        ],
+    ),
+    ("route_bought", ["Aankoop", "Bought", "Achat"]),
+    ("route_bar", ["zagen", "saw", "scier"]),
+    ("route_plate", ["plaat", "plate", "tôle"]),
+    ("through", ["door", "through", "traversant"]),
+    ("depth", ["diep", "deep", "prof."]),
+    ("route_other", ["overig", "other", "autre"]),
+    ("plate", ["Plaat", "Plate", "Tôle"]),
+    ("bought_parts", ["Aankoopdelen", "Bought parts", "Pièces achetées"]),
     (
         "order_note",
         [
@@ -345,6 +404,35 @@ const LABELS: &[(&str, [&str; 3])] = &[
 
 /// A length in mm to a tenth, decimal comma, no trailing zero: `1000`,
 /// `1001,6`, `0,5`. Never `-0`.
+/// A name as the drawings write it: a times sign between two numbers with
+/// a space on each side (`60x100`, `60×100` become `60 × 100`).
+pub fn times(name: &str) -> String {
+    let c: Vec<char> = name.chars().collect();
+    let mut out = String::with_capacity(name.len() + 8);
+    let mut i = 0;
+    while i < c.len() {
+        if c[i] == 'x' || c[i] == 'X' || c[i] == '×' {
+            let before = out.trim_end().chars().last();
+            let mut j = i + 1;
+            while j < c.len() && c[j] == ' ' {
+                j += 1;
+            }
+            let after = c.get(j).copied();
+            let digit = |ch: Option<char>| ch.is_some_and(|ch| ch.is_ascii_digit());
+            if digit(before) && digit(after) {
+                let t = out.trim_end().len();
+                out.truncate(t);
+                out.push_str(" × ");
+                i = j;
+                continue;
+            }
+        }
+        out.push(c[i]);
+        i += 1;
+    }
+    out
+}
+
 pub fn mm(v: f64) -> String {
     tenth(v)
 }

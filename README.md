@@ -207,7 +207,8 @@ L × W × H, the flat pattern's size, the DXF file's name, the part's number
 and description, the owner's name and address, the ownership line). What
 is left to say goes in a **remarks** cell against the title block (on top
 of it on A4, left of it on A3). Tables (bend table, parts list) stand in
-the top-right corner against the frame, and the drawing gets the rest of
+the top-right corner against the frame (a list page's table runs from
+frame to frame), and the drawing gets the rest of
 the sheet with a 4 mm margin. The weight comes from the blank's area, the thickness and the
 material's density: `densities` in the meta, else a built-in table by the
 usual names (S235, DC01, DX51D, 304, 1.4301, AlMg3, CuZn, …), the lines ISO 128-2 (0,5 outline, 0,25 the
@@ -300,11 +301,30 @@ scale comes from a fine ladder (1:2, 1:3, 1:4, 1:5, 1:6, 1:8, 1:10, 1:12,
 1:15, 1:20 and on), the largest that fits, and the isometric stands under
 or beside the views at that scale when there is room, never smaller than a
 fifth of it. A long part cut at an angle carries its **mitre angle** at
-each cut end, the acute angle between the cut and the long edge (`45°`,
-`60°`). Callouts leave the feature on a leader at 45°, or at 60°, 30° or
+each cut end, the acute angle between the cut and the long edge (`56,6°`)
+and the angle the saw is set to from square, the two adding up to 90°
+(`33,4°`). A round bar or a tube gets its axis as a centre line in the
+views that show it lengthwise; a seam where the kernel splits one
+cylinder into faces is no edge and is only drawn where it is the outline.
+Centre lines, centre crosses and pitch circles are the ISO 128-2 narrow
+long-dashed dotted line (04.1: long dash 24 d, gap 3 d, dot), and cross on
+their long dashes. Callouts leave the feature on a leader at 45°, or at 60°, 30° or
 75° when 45° has no room, and counts are written with a space on both
 sides of the sign, `2 × ⌀10,5`. On a thin view the overall dimension
 stands next to the view and the coordinates are written past it.
+
+**Bars, tubes and sections** (every skin face a plane holding one
+direction or a cylinder about it: a flat bar, a square or round bar, a
+hollow section, an angle, a channel, cut square or on a mitre) all get the
+same sheet (`bar.rs`, 0.25.0): the bar lies along the sheet, seen where
+its mitres show their true angle (a second view when they lie in other
+planes), with the length over the long points, the saw angle against the
+length and against square at each cut, the holes from the left end and the
+section with its name in the title block (`Koker 80 × 80 × 4, L = 1388,2`,
+`UPN 180`, `Platstaal 50 × 4`). Any smooth edge whose face turns away
+from the viewer there is drawn as outline, visible or hidden (ISO 128-2),
+never as a grey tangent line, and a hole in a side wall shows as its bore:
+two hidden lines through the wall with the hole's centre line.
 
 Every part sheet of a dossier with two or more positions has a **key
 picture** in a fixed cell left of the title block (60 × 40 mm): the whole
@@ -343,7 +363,21 @@ far as it is built when that group goes on (the earlier groups thin and
 grey, the later ones left off), so the parts they would hide (back walls,
 rails under the shelves) show. The balloons stand in columns beside the
 picture and rows above and below it, each on the side nearest its part,
-and swap places until no two leaders cross. Parts too small to point at
+and swap places until no two leaders cross.
+
+Groups with the same name (two balustrade sides both called *Spijlen*)
+are one sub-assembly sheet. The title block of the assembly says quantity
+1, every material, the weight when every part has one, and the overall
+size.
+
+**Identical parts share a sheet.** Two parts whose solids are the same
+part turned and moved (a kernel source per tread bakes each tread's place
+into its own solid; two balustrade flights each write their own baluster)
+get one position, one sheet and the summed quantity, found from the
+geometry (`congruent.rs`: the vertices land on each other under one of the
+24 axis turns or the principal axes, within 0,01 mm). A mirror image stays
+a position of its own. Each group sheet keeps its own row with the
+group's quantity under the shared position. Parts too small to point at
 on the sheet's scale (caps, bolts, nuts) get a detail view (ISO 128-30):
 a lettered circle on the picture, enlarged beside it at an ISO 5455 scale,
 with their balloons around it. A dossier of two or more parts then gets the
@@ -358,7 +392,10 @@ a rack (uprights dividing the front into bays, each bay holding levels)
 gets the upright centres chained above the front view and each bay's
 levels chained from the floor (the first bay's left of the view, the last
 bay's right of it, the bays in between inside), in place of the height
-runs. Which parts are uprights and which are levels comes from the view
+runs. A balustrade that climbs along a flight gets its run too, the
+longest bay between two posts (`6 × 103,13 (=618,8)`).
+
+Which parts are uprights and which are levels comes from the view
 when the template says so (`arrangement` on the parts, see
 [The view](#the-view)); a view without it gets a guess from the parts'
 proportions (full-height narrow members are uprights, flat members
@@ -376,6 +413,151 @@ parts list row links to its sheet and every sheet's title block links
 back; the dossier has bookmarks and page labels (`Voorblad`, `Pos 1`,
 `Pos 2`, …), and it is small: about 20 KB for the font and 1 to 3 KB a
 sheet, fully vector.
+
+**Stairs** (`stair.rs`, 0.25.0): three or more flat parts of one position
+whose centres climb by one step (the same rise and going each time) are a
+flight; a dog-leg stair is one position cut where the step changes, and a
+steel tray under a wooden tread gives way to the tread. Per DIN 18065 the
+treads are numbered from the bottom along the walking line in the top view
+(a circle where it starts, an arrow where it arrives), the rise chain runs
+from the floor or landing over every tread's top to the landing it
+arrives on (`191,5 | 8 × 176,47 (=1411,8)`), the going chain from nosing
+to nosing, the pitch stands where the nosing line meets the floor, the
+tread width across the first tread, and the floor and every landing are a
+dashed line across the elevations. A flight with no floor or landing found
+above its last tread arrives one rise higher, and its remark says so. The
+storey height (floor to the floor the last flight arrives on) stands beside
+the rise chains and in the remarks. The remarks say each
+flight in words: treads, rise, going, pitch, the step length 2 × rise +
+going and the tread size.
+
+**Bought parts and weights** (0.25.0): a view part with `"bought": true`
+(a grating, a stock tread) is ordered, not made. It keeps its row in the
+parts list, with `Aankoop` in the material column and its size as ordered,
+longest side first, but it gets no sheet, no line in the laser list and
+no DXF; the cover counts it apart as a bought part. A part's `weight` (kg
+per piece) in the view wins over the drawings' own. A bar, tube or section
+is weighed from its shape: the area of its section times the distance
+between its end cuts, times the density of its material, as a saw list's
+kg per metre does (the bores of its holes stay in). Its sheet gives the
+wall in the thickness field, and the section name measures along the
+same two directions the views look along (an angle reads `40 × 40 × 4`).
+A part too small to see in the key picture (a cap, an end plate) gets a
+black ring where it is. A hole's leader leaves at a multiple of 15°.
+The parts list names a bar as its sheet does (`Koker 80 × 80 × 4, L =
+1388,2`, a round bar `Rond ⌀12`), and a slice of a bar thinner than half
+its section (a cap the kernel built as a profile cut short) is a plate:
+`Plaat 50 × 50 × 4`, thickness 4. The route says `bar` or `plate` for
+those (cover: `zagen`, `plaat`). Concrete, glass, MDF, HPL, rubber and
+wood weigh as themselves (2400, 2500, 750, 1400, 1200, 550 to 700 kg/m³),
+no longer as a steel whose grade starts with `C`. A total over parts of
+which some have no weight still gives the sum and says how many pieces it
+leaves out. A dimension value that does not fit a piece in the middle of
+a chain goes beyond the chain's end, after the end's own value, where no
+other row's extension line runs through it, and a product that stands on
+the view's z = 0 or goes into it (posts, footings) gets that floor as a
+dashed line across its general arrangement. A left and a right the model
+builds as two solids (a stringer foot each side) are found as mirror
+images: the later position says `Spiegelbeeld van pos 13` in the parts
+list and on its sheet. A sheet of wood, board, glass or stone is not cut
+by the laser: its route is `other` (cover: `overig`), as is a part the
+model gives as a mesh, and the laser list leaves it out. A sub-assembly
+sheet's title block gives that group's materials, weight and size. Chain
+values keep a digit's width apart, and a callout keeps off the centre
+marks of the holes and the centre lines across the view.
+
+A strip or pane of glass, wood or stone is never named as a steel
+section: its parts list row and title block give its size `a × b × c`
+and its smallest size as the thickness. A round tube's sheet gives its
+wall (`Dikte 1,5 mm`, `t = 1,5` on the end view), and the lower outline of
+a tube is a full line like the upper one. A name such as `60x100` is
+written `60 × 100`.
+
+Holes on the middle of a bar across its length get the bar's centre line
+instead of a cross ordinate whose projection line would run the whole
+bar. A sub-assembly sheet whose group takes a small corner of the whole
+closes in on that group with a margin of the rest around it, and a sheet
+whose parts list is short puts its picture under the list across the
+sheet's width when that gives a bigger scale. A short round part (a foot,
+a nut, a rosette) is weighed along its axis and gives that length as its
+thickness, plastics (PE, PP, PVC, PA, POM, PMMA, PC) weigh as themselves
+and stay off the laser list, and a tangent line that hugs an outline on
+paper (the round corners of a thin tube's side) is left out.
+
+The thickness in a title block is never a length: a sheet's thickness, a
+bar's smallest size across (a round bar's diameter), or a non-metal part's
+smallest size. A title block value too long for its cell goes on two
+lines. When the cover cannot list each part it gives one row per route
+with its pages and counts. A blank lying at a slant to its straight outer
+edge is turned square to it (a stringer plate's sheet is 4860 × 250, not
+3975 × 2800). A cap or end plate the kernel built as a bar cut short, and
+a flat bar shorter than three times its width (a base plate, a hinge
+plate), is cut from plate: it gets a blank, a face-on sheet with every
+hole dimensioned, a thickness and a weight, and a line on the laser list.
+A bore through a tube is called out once as `⌀9 door`. A part out of
+sight in the assembly picture (inside a post, behind a frame, a pane of
+glass) still gets its balloon, its leader ending where the part sits; a
+detail view only enlarges a part that is small as a whole. A tall
+assembly picture may run down left of the title block. Bend lines and
+their leaders are broken round a dimension's value.
+
+When the cover runs out of room, the sub-assembly sheets share one row.
+A group's picture closes in on the whole group, also the parts hidden
+behind others; glass is drawn clear, so what stands behind it shows. The
+key picture rings every place the part sits, small rings when there are
+many. Parts too small to balloon in the picture without the detail view
+get their balloon on the main picture. A piece whose value does not fit
+between its extension lines has it written just beside, or stacked as
+`8 × 176,47` above `(=1411,8)`. The parts list's name and material
+columns take their longest text, within the A4 width. A closed box
+section with sharp corners keeps its wall (`Koker 30 × 20 × 2`, thickness
+2 mm, `t = 2` on the end view). A round disc thinner than half its
+diameter is a laser plate (`Plaat ⌀60 × 6`, its diameter the only size on
+its sheet); a short round at least that long is a sawn bar (`Rond staal
+⌀30, L = 25`); a disc under ⌀20 (a bolt head, a nut) is neither and goes
+on no laser or bend list. A view part may carry `density` (kg/m³, the
+kernel body's stock density); the drawings weigh with it unless the meta
+sets one for the material. Aluminium composite is no steel and weighs
+1500 kg/m³ by name. A callout keeps off the holes' centre crosses and the
+centre lines over a view. A round blind bore (a hinge cup) is located
+like a hole and called out with its depth (`2 × ⌀35 diep 13`). Of two
+runs at one pitch along one axis on the general arrangement (a door's
+rails and the glazing beads between them), only the one whose extension
+lines end on drawn lines stays. Four holes on the corners of a rectangle
+in a square-edged plate (a base plate) are set out x and y from its edges,
+not by pitch circle; a round plate keeps its pitch circle. A pictorial's
+scale stands at the picture itself, not over an empty corner of its box. A
+group sheet that closes in on its group draws a narrow zigzag line along
+each edge where it cuts the rest; a group the rest hides wholly (spots
+under a roof) is drawn seen through the other groups. A chain value too
+long for a middle piece takes the room of an end piece beside it, whose own
+value then goes beyond its outer end. Holes that all lie in one half of a
+blank are set out from that half's edge only, not in a chain closed to the
+far edge (ISO 129-1); holes at one height on both halves (a hinge cup and a
+handle hole) are each set out on their own side. Balusters whose posts
+stand in a baluster's place on the same pitch are one run over the whole
+flight. A height's extension line stops at the end of a dashed floor line
+instead of running along it. Hole rims seen edge-on no longer break the
+outline over a bore, and a hidden line drawn twice is drawn once, so it
+stays dashed. A run value (count above, total below) that fits its own
+piece stays there, and a value whose middle sits on an extension line of a
+farther row moves along its line clear of it. A narrow angle on a saw cut
+is written on the far side of the cut line's extension. The round end of a
+bar stays whole in the pictorial, where its edge lies on a face. Laser rows
+are grouped by material, then thickness, and a name too long for its cell
+takes two lines.
+
+A product that stands on posts or columns (vertical members at least 40 mm
+wide both ways, a third of the height tall, their foot on or in the floor)
+gets them set out on the plan of the general arrangement from one zero point,
+the corner of their grid (ISO 129-1 coordinates: x under the plan, y left of
+it, the origin circle at the zero), and level marks from the floor at ±0
+right of the elevation: the posts' tops, the top, the foundations below the
+floor and, for stairs, every landing and the storey. Levels that would draw
+on one another at the sheet's scale are one, the highest. A post may
+reach the floor through the parts under it (a levelling foot). Neither
+changes the sheet's scale: the y values and the levels are left out where
+they would (a long roller conveyor keeps 1:20 and only its x set-out).
 
 Besides the file the export describes every sheet (`sheets`): its kind
 (`flat` or `folded`), paper, scale, where the blank sits, material, every

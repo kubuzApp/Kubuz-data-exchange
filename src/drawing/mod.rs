@@ -23,7 +23,9 @@ pub mod approval;
 pub mod arrangement;
 pub mod assembly;
 pub mod balloons;
+pub mod bar;
 pub mod bays;
+pub mod congruent;
 pub mod customer_dims;
 pub mod dims;
 pub mod exploded;
@@ -38,7 +40,9 @@ pub mod project;
 pub mod revolved;
 pub mod running;
 pub mod section;
+pub mod setout;
 pub mod sheet;
+pub mod stair;
 pub mod text;
 
 pub use flat::SheetReport;
@@ -84,6 +88,19 @@ pub struct Meta {
     /// dimensions in the view's frame, in place of the overall sizes, the
     /// runs and the bays on the general arrangement. Empty: those.
     pub dimensions: Vec<customer_dims::CustomerDim>,
+    /// What the front matter's title block says of the whole: filled from
+    /// the parts, never read from the input.
+    #[serde(skip)]
+    pub summary: Summary,
+}
+
+/// The whole product in the title block of the front matter: one piece,
+/// its materials, its weight when every part has one, its overall size.
+#[derive(Clone, Debug, Default)]
+pub struct Summary {
+    pub material: String,
+    pub weight: String,
+    pub extents: String,
 }
 
 impl Meta {
@@ -111,6 +128,7 @@ impl Default for Meta {
             tolerances: "ISO 2768-mK".into(),
             logo: None,
             profile: "workshop".into(),
+            summary: Summary::default(),
             dimensions: Vec::new(),
         }
     }
@@ -212,6 +230,14 @@ pub fn write_drawings(view: &View, meta: &Meta) -> Result<DrawingsExport, String
     {
         return Err(format!("meta.date {:?} is not YYYY-MM-DD", meta.date));
     }
+    // The model's density of a material, where the shop sets none for it.
+    let mut own = meta.clone();
+    for p in &view.parts {
+        if let Some(d) = p.density.filter(|d| *d > 0.0) {
+            own.densities.entry(p.material.clone()).or_insert(d);
+        }
+    }
+    let meta = &own;
     struct PartRef {
         id: String,
         name: String,
@@ -227,6 +253,8 @@ pub fn write_drawings(view: &View, meta: &Meta) -> Result<DrawingsExport, String
         tag: Option<crate::view::Arrangement>,
         formed: Option<crate::view::Formed>,
         neutral: bool,
+        bought: bool,
+        weight: Option<f64>,
     }
     let parts: Vec<PartRef> = if view.parts.is_empty() {
         view.solids
@@ -246,6 +274,8 @@ pub fn write_drawings(view: &View, meta: &Meta) -> Result<DrawingsExport, String
                 tag: None,
                 formed: None,
                 neutral: false,
+                bought: false,
+                weight: None,
             })
             .collect()
     } else {
@@ -274,9 +304,13 @@ pub fn write_drawings(view: &View, meta: &Meta) -> Result<DrawingsExport, String
             let group = p.group.clone().unwrap_or_default();
             v.push(PartRef {
                 id: p.id.clone(),
-                name: crate::view::name_in(&p.name, lang.code()).unwrap_or_else(|| p.id.clone()),
-                group_name: crate::view::name_in(&p.group_name, lang.code())
-                    .unwrap_or_else(|| group.clone()),
+                name: text::times(
+                    &crate::view::name_in(&p.name, lang.code()).unwrap_or_else(|| p.id.clone()),
+                ),
+                group_name: text::times(
+                    &crate::view::name_in(&p.group_name, lang.code())
+                        .unwrap_or_else(|| group.clone()),
+                ),
                 group,
                 solid: p.solid.clone(),
                 mirror,
@@ -288,6 +322,8 @@ pub fn write_drawings(view: &View, meta: &Meta) -> Result<DrawingsExport, String
                 tag: p.arrangement,
                 formed: p.formed.clone(),
                 neutral: p.neutral,
+                bought: p.bought,
+                weight: p.weight,
             });
         }
         v
@@ -315,9 +351,14 @@ pub fn write_drawings(view: &View, meta: &Meta) -> Result<DrawingsExport, String
         solid: usize,
         mirror: bool,
         scale: f64,
+        /// The part's own pose kind, before a folded part drops it.
+        key: (bool, f64),
         material: String,
         thickness: f64,
         placed: Vec<Placed>,
+        bought: bool,
+        /// kg per piece the view gives.
+        weight: Option<f64>,
     }
     /// One part of a group: its placement and layout tag, the part as
     /// made when the view gives it (solid index and pose), and whether
@@ -332,10 +373,19 @@ pub fn write_drawings(view: &View, meta: &Meta) -> Result<DrawingsExport, String
     let mut groups: Vec<Group> = Vec::new();
     // The sub-assemblies in the view's order: key and name.
     let mut assemblies: Vec<(String, String)> = Vec::new();
-    let mut by_blank: HashMap<(String, String, bool, i64), usize> = HashMap::new();
+    let mut matcher = congruent::Matcher::new(&view.solids);
     let mut skipped = Vec::new();
     for p in parts {
-        let assembly = match assemblies.iter().position(|(k, _)| *k == p.group) {
+        // Groups that carry one name are one sub-assembly to the shop
+        // (the lower and the upper half of a row of bars): one sheet.
+        let same = |(k, n): &(String, String)| {
+            if p.group_name.is_empty() {
+                n.is_empty() && *k == p.group
+            } else {
+                *n == p.group_name
+            }
+        };
+        let assembly = match assemblies.iter().position(same) {
             Some(i) => i,
             None => {
                 assemblies.push((p.group.clone(), p.group_name.clone()));
@@ -361,22 +411,74 @@ pub fn write_drawings(view: &View, meta: &Meta) -> Result<DrawingsExport, String
             formed,
             neutral: p.neutral,
         };
-        let key = (
-            p.group.clone(),
-            p.solid.clone(),
-            p.mirror,
-            (p.scale * 1e9).round() as i64,
-        );
-        if let Some(&i) = by_blank.get(&key) {
+        let Some(si) = view.solids.iter().position(|s| s.id == p.solid) else {
+            return Err(format!("part {} points at unknown solid {}", p.id, p.solid));
+        };
+        let mut p = p;
+        if p.thickness <= 0.0 && !p.bought {
+            if let Some((_, t)) = bar::plate(&view.solids[si]) {
+                p.thickness = t * p.scale;
+            }
+        }
+        // A part of the same group that is another's solid turned and
+        // moved is that part again: one sheet, its quantity counted.
+        let alike = |g: &Group| {
+            g.assembly == assembly
+                && g.key.0 == p.mirror
+                && (g.key.1 - p.scale).abs() < 1e-9
+                && g.material == p.material
+                && (g.thickness - p.thickness).abs() < 1e-9
+                && g.bought == p.bought
+        };
+        let same = groups
+            .iter()
+            .position(|g| alike(g) && g.solid == si)
+            .map(|i| (i, None))
+            .or_else(|| {
+                (0..groups.len())
+                    .filter(|&i| alike(&groups[i]))
+                    .find_map(|i| matcher.fit(groups[i].solid, si).map(|f| (i, Some(f))))
+            });
+        if let Some((i, fit)) = same {
+            let mut placed = placed;
+            if let Some(f) = fit {
+                // The part is the group's solid turned by r and moved by t,
+                // then placed: world = M (r a + t) + p.
+                let m = placed.matrix;
+                let mut mr = [[0.0; 3]; 3];
+                for (r, row) in mr.iter_mut().enumerate() {
+                    for (c, x) in row.iter_mut().enumerate() {
+                        *x = (0..3).map(|k| m[r][k] * f.r[k][c]).sum();
+                    }
+                }
+                let mt = [0, 1, 2].map(|r| (0..3).map(|k| m[r][k] * f.t[k]).sum::<f64>());
+                placed.matrix = mr;
+                placed.position = [0, 1, 2].map(|r| mt[r] + placed.position[r]);
+            }
             groups[i].part_ids.push(p.id);
             groups[i].placed.push(placed);
             continue;
         }
-        let Some(si) = view.solids.iter().position(|s| s.id == p.solid) else {
-            return Err(format!("part {} points at unknown solid {}", p.id, p.solid));
-        };
         let solid = &view.solids[si];
-        if solid.mesh.is_none() && folded::is_folded(solid) {
+        if p.bought {
+            groups.push(Group {
+                part_ids: vec![p.id],
+                name: p.name,
+                assembly,
+                blank: None,
+                solid: si,
+                mirror: false,
+                scale: 1.0,
+                key: (p.mirror, p.scale),
+                material: p.material,
+                thickness: p.thickness,
+                placed: vec![placed],
+                bought: true,
+                weight: p.weight,
+            });
+            continue;
+        }
+        if solid.mesh.is_none() && folded::is_folded(solid) && bar::plate(solid).is_none() {
             if !meta.is_approval() && (p.mirror || (p.scale - 1.0).abs() > 1e-9) {
                 skipped.push(Skipped {
                     id: p.id,
@@ -384,7 +486,6 @@ pub fn write_drawings(view: &View, meta: &Meta) -> Result<DrawingsExport, String
                 });
                 continue;
             }
-            by_blank.insert(key, groups.len());
             // The approval drawing places the solid by its full matrix; the
             // mirror flag only names it "mirror of" in the parts list.
             let (mirror, scale) = if meta.is_approval() {
@@ -400,15 +501,17 @@ pub fn write_drawings(view: &View, meta: &Meta) -> Result<DrawingsExport, String
                 solid: si,
                 mirror,
                 scale,
+                key: (p.mirror, p.scale),
                 material: p.material,
                 thickness: p.thickness,
                 placed: vec![placed],
+                bought: false,
+                weight: p.weight,
             });
             continue;
         }
         match blank::flat_blank(solid, p.mirror, p.scale) {
             Ok(b) => {
-                by_blank.insert(key, groups.len());
                 groups.push(Group {
                     part_ids: vec![p.id],
                     name: p.name,
@@ -417,15 +520,17 @@ pub fn write_drawings(view: &View, meta: &Meta) -> Result<DrawingsExport, String
                     solid: si,
                     mirror: p.mirror,
                     scale: p.scale,
+                    key: (p.mirror, p.scale),
                     material: p.material,
                     thickness: p.thickness,
                     placed: vec![placed],
+                    bought: false,
+                    weight: p.weight,
                 });
             }
             // The approval drawing shows the part as its solid: the
             // customer sees it, only the workshop needs its blank.
             Err(_) if meta.is_approval() => {
-                by_blank.insert(key, groups.len());
                 groups.push(Group {
                     part_ids: vec![p.id],
                     name: p.name,
@@ -434,9 +539,12 @@ pub fn write_drawings(view: &View, meta: &Meta) -> Result<DrawingsExport, String
                     solid: si,
                     mirror: p.mirror,
                     scale: p.scale,
+                    key: (p.mirror, p.scale),
                     material: p.material,
                     thickness: p.thickness,
                     placed: vec![placed],
+                    bought: false,
+                    weight: p.weight,
                 });
             }
             Err(message) => skipped.push(Skipped {
@@ -485,7 +593,14 @@ pub fn write_drawings(view: &View, meta: &Meta) -> Result<DrawingsExport, String
     // from a folded view; within that by material, thickness and the
     // bend tool, then as the view lists them.
     let route_of = |g: &Group| match &g.blank {
-        None => lists::Route::Folded,
+        None if g.bought => lists::Route::Bought,
+        None if !flat::metal(&g.material) => lists::Route::Other,
+        None if bar::axis(&view.solids[g.solid]).is_some() => lists::Route::Bar,
+        None if bar::plate(&view.solids[g.solid]).is_some() => lists::Route::Plate,
+        None if bar::solid_round(&view.solids[g.solid]) => lists::Route::Other,
+        None if folded::is_folded(&view.solids[g.solid]) => lists::Route::Folded,
+        None => lists::Route::Other,
+        Some(_) if !flat::metal(&g.material) => lists::Route::Other,
         Some(b) if b.bends.is_empty() => lists::Route::Laser,
         Some(_) => lists::Route::LaserBend,
     };
@@ -510,17 +625,55 @@ pub fn write_drawings(view: &View, meta: &Meta) -> Result<DrawingsExport, String
             .then(tool(ga).total_cmp(&tool(gb)))
             .then(a.cmp(&b))
     });
-    let mut pos_of = vec![0usize; groups.len()];
-    for (k, &g) in order.iter().enumerate() {
-        pos_of[g] = k + 1;
-    }
-    let mirror_of = |g: &Group| -> Option<usize> {
-        if !g.mirror {
-            return None;
+    // Identical parts of different groups (the balusters of two flights)
+    // share a position and a sheet; each group keeps its own row on its
+    // group sheet.
+    let mut class_of = vec![0usize; groups.len()];
+    let mut classes: Vec<Vec<usize>> = Vec::new();
+    for &gi in &order {
+        let g = &groups[gi];
+        let found = (0..classes.len()).find(|&c| {
+            let h = &groups[classes[c][0]];
+            h.key.0 == g.key.0
+                && (h.key.1 - g.key.1).abs() < 1e-9
+                && h.material == g.material
+                && (h.thickness - g.thickness).abs() < 1e-9
+                && h.blank.is_some() == g.blank.is_some()
+                && h.bought == g.bought
+                && route_of(h) == route_of(g)
+                && matcher.fit(h.solid, g.solid).is_some()
+        });
+        match found {
+            Some(c) => {
+                class_of[gi] = c;
+                classes[c].push(gi);
+            }
+            None => {
+                class_of[gi] = classes.len();
+                classes.push(vec![gi]);
+            }
         }
-        groups
-            .iter()
-            .position(|o| o.solid == g.solid && !o.mirror && (o.scale - g.scale).abs() < 1e-9)
+    }
+    order.sort_by_key(|&g| class_of[g]);
+    let pos_of: Vec<usize> = class_of.iter().map(|c| c + 1).collect();
+    let mirror_of = |gi: usize, matcher: &mut congruent::Matcher| -> Option<usize> {
+        let g = &groups[gi];
+        if !g.mirror {
+            // A left and a right the model builds apart: the later
+            // position names the earlier.
+            return (0..groups.len())
+                .filter(|&i| pos_of[i] < pos_of[gi] && !groups[i].mirror)
+                .filter(|&i| groups[i].material == g.material && groups[i].bought == g.bought)
+                .find(|&i| matcher.mirrored(groups[i].solid, g.solid))
+                .map(|i| pos_of[i]);
+        }
+        (0..groups.len())
+            .find(|&i| {
+                let o = &groups[i];
+                !o.mirror
+                    && (o.scale - g.scale).abs() < 1e-9
+                    && matcher.fit(o.solid, g.solid).is_some()
+            })
             .map(|i| pos_of[i])
     };
 
@@ -538,13 +691,14 @@ pub fn write_drawings(view: &View, meta: &Meta) -> Result<DrawingsExport, String
             thickness: g.thickness,
             blank: None,
             folded: None,
+            section: None,
             weight: None,
             cut_length: None,
             area: None,
             holes: None,
             bends: Vec::new(),
             route: route_of(g),
-            mirror_of: mirror_of(g),
+            mirror_of: mirror_of(gi, &mut matcher),
             page: 0,
         };
         if let Some(b) = &g.blank {
@@ -555,6 +709,10 @@ pub fn write_drawings(view: &View, meta: &Meta) -> Result<DrawingsExport, String
             row.cut_length = Some(b.loops.iter().flatten().map(features::seg_len).sum::<f64>());
             row.area = Some(flat::net_area(&f));
             row.holes = Some(b.loops.len().saturating_sub(1));
+            let solid = &view.solids[g.solid];
+            if let (true, Some((n, t))) = (bar::solid_round(solid), bar::plate(solid)) {
+                row.section = Some(bar::plate_label(solid, n, t, lang));
+            }
             let plan = crate::bending::plan(b, g.thickness, &brake);
             row.bends = b
                 .bends
@@ -570,9 +728,55 @@ pub fn write_drawings(view: &View, meta: &Meta) -> Result<DrawingsExport, String
                     step: plan.as_ref().and_then(|p| p.step_of(&x.id)),
                 })
                 .collect();
+        } else if g.bought {
+            row.folded = Some(order_size(&view.solids[g.solid]));
+        } else if let Some(ax) = bar::prism(&view.solids[g.solid]) {
+            let solid = &view.solids[g.solid];
+            row.weight = bar::volume(solid, ax)
+                .zip(flat::density_of(&g.material, meta))
+                .map(|(v, d)| v * 1e-9 * d);
+            row.section = Some(match bar::plate(solid) {
+                // Glass or wood cut to a strip is no steel section.
+                _ if !flat::metal(&g.material) => {
+                    let e = order_size(solid);
+                    format!(
+                        "{} × {} × {}",
+                        text::mm(e[0]),
+                        text::mm(e[1]),
+                        text::mm(e[2])
+                    )
+                }
+                Some((n, t)) => {
+                    if row.thickness <= 0.0 {
+                        row.thickness = t;
+                    }
+                    bar::plate_label(solid, n, t, lang)
+                }
+                None => bar::label(solid, ax, lang),
+            });
+        } else if let Some(ax) = bar::extrusion(&view.solids[g.solid]) {
+            // A disc, nut or foot: no bar, but still weighed.
+            row.weight = bar::volume(&view.solids[g.solid], ax)
+                .zip(flat::density_of(&g.material, meta))
+                .map(|(v, d)| v * 1e-9 * d);
+        }
+        if g.weight.is_some() {
+            row.weight = g.weight;
         }
         rows.push(row);
     }
+    // The class (position, sheet) of each row, and the lists' rows: one
+    // per position, its parts from every group.
+    let row_class: Vec<usize> = order.iter().map(|&g| class_of[g]).collect();
+    let mut merged: Vec<lists::Row> = Vec::with_capacity(classes.len());
+    for (k, r) in rows.iter().enumerate() {
+        match merged.get_mut(row_class[k]) {
+            Some(m) => m.part_ids.extend(r.part_ids.iter().cloned()),
+            None => merged.push(r.clone()),
+        }
+    }
+    let to_class =
+        |owner: &[usize]| -> Vec<usize> { owner.iter().map(|&r| row_class[r]).collect() };
 
     // The assembly picture: every part placed as the view places it, a
     // sheet part folded from its blank, a part the view gives as made
@@ -600,7 +804,9 @@ pub fn write_drawings(view: &View, meta: &Meta) -> Result<DrawingsExport, String
                 // A plate without bends is its solid, thickness and
                 // holes included; placed by its neutral plane it needs
                 // no skin offset.
-                (Some(_), None) if pl.neutral => {
+                // A plate cut from a body (a cap, a disc) has no flat
+                // outer skin to be placed by: the kernel gives it in place.
+                (Some(_), None) if pl.neutral || !sheet_skin(&view.solids[g.solid]) => {
                     (assembly::Shape::Solid(&view.solids[g.solid]), m, p)
                 }
                 (Some(b), None) => (
@@ -625,13 +831,38 @@ pub fn write_drawings(view: &View, meta: &Meta) -> Result<DrawingsExport, String
                 matrix,
                 position,
                 tag: pl.tag,
+                clear: flat::glass(&g.material),
             });
         }
     }
     let scene = assembly::scene(&instances);
+    let meta = &{
+        let mut m = meta.clone();
+        let mut materials: Vec<&str> = Vec::new();
+        for r in &merged {
+            if !r.material.is_empty() && !materials.contains(&r.material.as_str()) {
+                materials.push(&r.material);
+            }
+        }
+        let extents = scene.as_ref().map(|(sc, _, _)| sc.extents()).map(|e| {
+            format!(
+                "{} × {} × {}",
+                text::mm(e[3] - e[0]),
+                text::mm(e[4] - e[1]),
+                text::mm(e[5] - e[2])
+            )
+        });
+        m.summary = Summary {
+            material: materials.join(", "),
+            weight: lists::total_kg(&merged, lang, true),
+            extents: extents.unwrap_or_default(),
+        };
+        m
+    };
     let iso = scene
         .as_ref()
         .and_then(|(sc, owner, _)| sc.render(iso::Dir::Iso).map(|iso| (iso, owner)));
+    let iso_class: Option<Vec<usize>> = iso.as_ref().map(|(_, o)| to_class(o));
     let arrangement_plan =
         scene
             .as_ref()
@@ -639,7 +870,7 @@ pub fn write_drawings(view: &View, meta: &Meta) -> Result<DrawingsExport, String
             .and_then(|(sc, owner, tags)| {
                 // One part still gets its three views on the approval drawing.
                 let min_objects = if meta.is_approval() { 1 } else { 2 };
-                arrangement::plan(sc, owner, tags, &rows, min_objects)
+                arrangement::plan(sc, &to_class(owner), tags, &merged, min_objects)
             });
     let notes = arrangement_plan
         .as_ref()
@@ -652,18 +883,21 @@ pub fn write_drawings(view: &View, meta: &Meta) -> Result<DrawingsExport, String
                 // Each kind of part (a row of the parts list) moves as one
                 // piece: the top rail up, the base down, the balusters stay.
                 // When all kinds share a centre, each part moves alone.
-                let rows_of: Vec<usize> = instances.iter().map(|i| i.row).collect();
+                let rows_of: Vec<usize> = instances.iter().map(|i| row_class[i.row]).collect();
                 let alone: Vec<usize> = (0..instances.len()).collect();
                 exploded::spread(&instances, &rows_of)
                     .or_else(|| exploded::spread(&instances, &alone))
             })
             .and_then(|moved| assembly::scene(&moved))
-            .and_then(|(sc, owner, _)| sc.render(iso::Dir::Iso).map(|iso| (iso, owner)));
+            .and_then(|(sc, owner, _)| sc.render(iso::Dir::Iso).map(|iso| (iso, to_class(&owner))));
         return approval::write(approval::Input {
             meta,
             lang,
-            rows: &rows,
-            iso: iso.as_ref().map(|(i, o)| (i, o.as_slice())),
+            rows: &merged,
+            iso: iso
+                .as_ref()
+                .zip(iso_class.as_ref())
+                .map(|((i, _), o)| (i, o.as_slice())),
             exploded: exploded.as_ref().map(|(i, o)| (i, o.as_slice())),
             plan: arrangement_plan.as_ref(),
             notes,
@@ -673,9 +907,9 @@ pub fn write_drawings(view: &View, meta: &Meta) -> Result<DrawingsExport, String
 
     // Page plan: cover, assembly (+ parts list overflow), laser list,
     // bend list, then the sheets.
-    let bom = lists::bom_table(&rows, lang);
-    let laser = lists::laser_table(&rows, lang);
-    let bend = lists::bend_table(&rows, lang);
+    let bom = lists::bom_table(&merged, lang);
+    let laser = lists::laser_table(&merged, lang);
+    let bend = lists::bend_table(&merged, lang);
     let laser_notes = [lang.t("laser_note")];
     let bend_notes = [lang.t("bend_list_note")];
     let bom_notes = [lang.t("balloon_note"), lang.t("order_note")];
@@ -687,8 +921,8 @@ pub fn write_drawings(view: &View, meta: &Meta) -> Result<DrawingsExport, String
         let area = lists::table_box(sheet::Paper::A4, &bom_notes);
         lists::Table::capacity(area[3] - area[1])
     };
-    let has_cut = rows.iter().any(|r| r.blank.is_some());
-    let has_bends = rows.iter().any(|r| !r.bends.is_empty());
+    let has_cut = merged.iter().any(|r| r.blank.is_some());
+    let has_bends = merged.iter().any(|r| !r.bends.is_empty());
     let laser_pages = if has_cut {
         lists::table_page_count(&laser, &laser_notes)
     } else {
@@ -704,18 +938,19 @@ pub fn write_drawings(view: &View, meta: &Meta) -> Result<DrawingsExport, String
     // A complex assembly of several groups gets a sheet per group, each
     // with its part of the parts list (in A3 pieces when long); the
     // overview then names the groups instead of the positions.
-    let visible_rows: Vec<usize> = match &iso {
-        Some((iso, owner_row)) => {
+    let visible_rows: Vec<usize> = match (&iso, &iso_class) {
+        (Some((iso, _)), Some(owner_class)) => {
             let mut v: Vec<usize> = iso
                 .owner
                 .iter()
-                .filter_map(|&o| owner_row.get(o).copied())
+                .chain(iso.hidden.iter().map(|(o, _)| o))
+                .filter_map(|&o| owner_class.get(o).copied())
                 .collect();
             v.sort_unstable();
             v.dedup();
             v
         }
-        None => Vec::new(),
+        _ => Vec::new(),
     };
     let split = assemblies.len() >= 2 && visible_rows.len() > MAX_BALLOONS;
     // (group, first row, end row) of each group sheet, rows in position
@@ -753,9 +988,14 @@ pub fn write_drawings(view: &View, meta: &Meta) -> Result<DrawingsExport, String
     let laser_page = arrangement_page + arrangement_pages;
     let bend_page = laser_page + laser_pages;
     let first_sheet = bend_page + bend_pages;
-    let pages = first_sheet + groups.len();
+    // Bought parts come last and get no sheet.
+    let drawn = classes.iter().filter(|c| !groups[c[0]].bought).count();
+    let pages = first_sheet + drawn;
     for (k, row) in rows.iter_mut().enumerate() {
-        row.page = first_sheet + k;
+        row.page = first_sheet + row_class[k];
+    }
+    for (c, row) in merged.iter_mut().enumerate() {
+        row.page = first_sheet + c;
     }
 
     let title = lists::dossier_title(meta, lang);
@@ -777,7 +1017,7 @@ pub fn write_drawings(view: &View, meta: &Meta) -> Result<DrawingsExport, String
 
     // The key picture of every part sheet: the assembly once, in grey,
     // as a form; each sheet draws its own part over it.
-    let key_scale = iso.as_ref().filter(|_| rows.len() >= 2).map(|(iso, _)| {
+    let key_scale = iso.as_ref().filter(|_| merged.len() >= 2).map(|(iso, _)| {
         let (bw, bh) = (iso.bbox[2] - iso.bbox[0], iso.bbox[3] - iso.bbox[1]);
         ((sheet::KEY_W - 4.0) / bw.max(1e-6)).min((sheet::KEY_H - 4.0) / bh.max(1e-6))
     });
@@ -797,35 +1037,59 @@ pub fn write_drawings(view: &View, meta: &Meta) -> Result<DrawingsExport, String
             }
         }
         doc.add_form(sheet::KEY_FORM, kw, kh, c);
-        for k in 0..order.len() {
-            let sub: Vec<assembly::Instance> =
-                instances.iter().filter(|i| i.row == k).cloned().collect();
+        for c in 0..classes.len() {
+            let sub: Vec<assembly::Instance> = instances
+                .iter()
+                .filter(|i| row_class[i.row] == c)
+                .map(|i| assembly::Instance { clear: false, ..*i })
+                .collect();
             let part = assembly::scene(&sub)
                 .and_then(|(sc, _, _)| sc.render(iso::Dir::Iso))
                 .map(|one| {
-                    one.polylines
+                    let b = one.bbox;
+                    let lines = one
+                        .polylines
                         .iter()
                         .map(|pl| flat::thin(pl.iter().map(|q| local(*q)).collect()))
-                        .collect::<Vec<_>>()
+                        .collect::<Vec<_>>();
+                    let mut at: Vec<[f64; 2]> = one
+                        .boxes
+                        .iter()
+                        .filter(|q| q[2] >= q[0])
+                        .map(|q| local([(q[0] + q[2]) / 2.0, (q[1] + q[3]) / 2.0]))
+                        .collect();
+                    if at.is_empty() {
+                        at.push(local([(b[0] + b[2]) / 2.0, (b[1] + b[3]) / 2.0]));
+                    }
+                    (lines, at)
                 });
-            keys.push(part.map(|part| sheet::Key { w: kw, h: kh, part }));
+            keys.push(part.map(|(part, at)| sheet::Key {
+                w: kw,
+                h: kh,
+                part,
+                at,
+            }));
         }
     }
     // The sheets first: they know their folded sizes.
-    let mut sheets = Vec::with_capacity(groups.len());
-    for (k, &gi) in order.iter().enumerate() {
+    let mut sheets = Vec::with_capacity(classes.len());
+    for (k, members) in classes.iter().enumerate() {
+        let gi = members[0];
         let g = &groups[gi];
+        if g.bought {
+            continue;
+        }
         let info = flat::SheetInfo {
             index: pos_of[gi],
-            total: groups.len(),
+            total: classes.len(),
             page: first_sheet + k,
             pages,
             title: &g.name,
-            part_ids: &g.part_ids,
+            part_ids: &merged[k].part_ids,
             material: &g.material,
             thickness: g.thickness,
-            weight: rows[k].weight,
-            mirror_of: rows[k].mirror_of,
+            weight: merged[k].weight,
+            mirror_of: merged[k].mirror_of,
             bom_page: Some(assembly_page),
             key: keys.get(k).and_then(|x| x.as_ref()),
             brake: &brake,
@@ -836,21 +1100,30 @@ pub fn write_drawings(view: &View, meta: &Meta) -> Result<DrawingsExport, String
         }
         .map_err(|e| format!("part {}: {e}", g.part_ids[0]))?;
         report.page = first_sheet + k;
-        report.route = rows[k].route.name().into();
-        report.mirror_of = rows[k].mirror_of;
-        report.weight = rows[k].weight;
-        report.cut_length = rows[k].cut_length;
-        report.area = rows[k].area;
-        report.holes = rows[k].holes;
-        if rows[k].folded.is_none() {
-            rows[k].folded = report.size;
+        report.route = merged[k].route.name().into();
+        report.mirror_of = merged[k].mirror_of;
+        report.weight = merged[k].weight;
+        report.cut_length = merged[k].cut_length;
+        report.area = merged[k].area;
+        report.holes = merged[k].holes;
+        if merged[k].folded.is_none() {
+            // A bar reads length, width, thickness: longest first.
+            if let (Some(sz), Some(_)) = (report.size.as_mut(), bar::axis(&view.solids[g.solid])) {
+                sz.sort_by(|a, b| b.total_cmp(a));
+            }
+            merged[k].folded = report.size;
+            for (r, row) in rows.iter_mut().enumerate() {
+                if row_class[r] == k {
+                    row.folded = report.size;
+                }
+            }
         }
         sheets.push(report);
     }
     debug_assert_eq!(doc.page_count(), pages);
 
     // Front matter into the reserved pages.
-    let bom = lists::bom_table(&rows, lang);
+    let bom = lists::bom_table(&merged, lang);
     let mut lists_report = Vec::new();
     lists_report.push(ListReport {
         kind: "cover".into(),
@@ -861,6 +1134,7 @@ pub fn write_drawings(view: &View, meta: &Meta) -> Result<DrawingsExport, String
     let mut assembly_report = None;
     let mut assembly_reports = Vec::new();
     let row_group: Vec<usize> = rows.iter().map(|r| r.group).collect();
+    let class_group: Vec<usize> = merged.iter().map(|r| r.group).collect();
     let group_name = |g: usize| {
         let (key, name) = &assemblies[g];
         if name.is_empty() {
@@ -906,9 +1180,16 @@ pub fn write_drawings(view: &View, meta: &Meta) -> Result<DrawingsExport, String
                     visible_rows.clone()
                 },
                 callouts,
-                row_group: &row_group,
+                row_group: if split { &row_group } else { &class_group },
                 group_key: None,
                 approval: false,
+            };
+            // The overview balloons each position once; split, it names
+            // the groups, which the groups' own rows know.
+            let (overview_rows, overview_owner): (&[lists::Row], &[usize]) = if split {
+                (&rows, owner_row)
+            } else {
+                (&merged, iso_class.as_deref().unwrap_or(&[]))
             };
             let r = assembly::sheet(
                 &mut doc,
@@ -916,9 +1197,9 @@ pub fn write_drawings(view: &View, meta: &Meta) -> Result<DrawingsExport, String
                 pages,
                 meta,
                 lang,
-                &rows,
+                overview_rows,
                 iso,
-                owner_row,
+                overview_owner,
                 overview_bom.clone().map(|r| (&bom, r)),
                 &overview,
             );
@@ -945,15 +1226,40 @@ pub fn write_drawings(view: &View, meta: &Meta) -> Result<DrawingsExport, String
                         .and_then(|(sc, owner, _)| sc.render(iso::Dir::Iso).map(|iso| (iso, owner)))
                 })
                 .collect();
+            // A group the rest hides wholly (spots under a roof) is seen
+            // through the others: their edges drawn, hiding nothing.
+            let through = |g: usize| {
+                let sub: Vec<assembly::Instance> = instances
+                    .iter()
+                    .copied()
+                    .filter(|i| rows[i.row].group <= g)
+                    .map(|i| assembly::Instance {
+                        clear: i.clear || rows[i.row].group != g,
+                        ..i
+                    })
+                    .collect();
+                assembly::scene(&sub)
+                    .and_then(|(sc, owner, _)| sc.render(iso::Dir::Iso).map(|iso| (iso, owner)))
+            };
             for (k, (g, members)) in group_pages.iter().enumerate() {
                 let page = group_page + k;
                 let (iso, owner_row) = match &built[*g] {
                     Some((i, o)) => (i, o.as_slice()),
                     None => (iso, owner_row.as_slice()),
                 };
+                let shown = iso
+                    .owner
+                    .iter()
+                    .any(|&o| owner_row.get(o).is_some_and(|&r| rows[r].group == *g));
+                let seen_through = (!shown).then(|| through(*g)).flatten();
+                let (iso, owner_row) = match &seen_through {
+                    Some((i, o)) => (i, o.as_slice()),
+                    None => (iso, owner_row),
+                };
                 let seen: Vec<usize> = iso
                     .owner
                     .iter()
+                    .chain(iso.hidden.iter().map(|(o, _)| o))
                     .filter_map(|&o| owner_row.get(o).copied())
                     .collect();
                 let sub_rows: Vec<lists::Row> = members.iter().map(|&i| rows[i].clone()).collect();
@@ -980,12 +1286,50 @@ pub fn write_drawings(view: &View, meta: &Meta) -> Result<DrawingsExport, String
                     group_key: Some(assemblies[*g].0.clone()),
                     approval: false,
                 };
+                // The title block speaks of this sub-assembly: its own
+                // materials, weight and size.
+                let in_group: Vec<usize> = group_pages
+                    .iter()
+                    .filter(|(x, _)| x == g)
+                    .flat_map(|(_, m)| m.iter().copied())
+                    .collect();
+                let group_rows: Vec<lists::Row> =
+                    in_group.iter().map(|&i| rows[i].clone()).collect();
+                let group_meta = {
+                    let mut m = meta.clone();
+                    let mut materials: Vec<&str> = Vec::new();
+                    for r in &group_rows {
+                        if !r.material.is_empty() && !materials.contains(&r.material.as_str()) {
+                            materials.push(&r.material);
+                        }
+                    }
+                    let parts: Vec<assembly::Instance> = instances
+                        .iter()
+                        .copied()
+                        .filter(|i| in_group.contains(&i.row))
+                        .collect();
+                    let extents = assembly::scene(&parts).map(|(sc, _, _)| {
+                        let e = sc.extents();
+                        format!(
+                            "{} × {} × {}",
+                            text::mm(e[3] - e[0]),
+                            text::mm(e[4] - e[1]),
+                            text::mm(e[5] - e[2])
+                        )
+                    });
+                    m.summary = Summary {
+                        material: materials.join(", "),
+                        weight: lists::total_kg(&group_rows, lang, true),
+                        extents: extents.unwrap_or_default(),
+                    };
+                    m
+                };
                 let n = table.rows.len();
                 let r = assembly::sheet(
                     &mut doc,
                     page,
                     pages,
-                    meta,
+                    &group_meta,
                     lang,
                     &rows,
                     iso,
@@ -1012,8 +1356,7 @@ pub fn write_drawings(view: &View, meta: &Meta) -> Result<DrawingsExport, String
                 let page = assembly_page + 1 + k;
                 let (mut c, _) = lists::begin(sheet::Paper::A4, lang, &bom_notes);
                 let area = lists::table_box(sheet::Paper::A4, &bom_notes);
-                let x = (area[2] - bom.width()).max(area[0]);
-                bom.draw(&mut c, &mut doc, page, x, area[3], r.clone());
+                bom.draw_across(&mut c, &mut doc, page, area, r.clone());
                 lists::finish(
                     &mut doc,
                     page,
@@ -1107,7 +1450,7 @@ pub fn write_drawings(view: &View, meta: &Meta) -> Result<DrawingsExport, String
         meta,
         lang,
         &lists::CoverInfo {
-            rows: &rows,
+            rows: &merged,
             sections,
         },
     );
@@ -1117,11 +1460,11 @@ pub fn write_drawings(view: &View, meta: &Meta) -> Result<DrawingsExport, String
         doc.add_outline(&[], &l.title, l.page);
     }
     for (k, s) in sheets.iter().enumerate() {
-        let g = &groups[order[k]];
-        let name = if g.part_ids.len() > 1 {
-            format!("{} · {} ({}×)", s.label, g.name, g.part_ids.len())
+        let r = &merged[k];
+        let name = if r.part_ids.len() > 1 {
+            format!("{} · {} ({}×)", s.label, r.name, r.part_ids.len())
         } else {
-            format!("{} · {}", s.label, g.name)
+            format!("{} · {}", s.label, r.name)
         };
         doc.add_outline(&[lang.t("details")], &name, s.page);
     }
@@ -1184,6 +1527,49 @@ mod tests_approval;
 #[cfg(test)]
 mod tests_bays;
 #[cfg(test)]
+mod tests_congruent;
+#[cfg(test)]
 mod tests_exploded;
 #[cfg(test)]
 mod tests_revolved;
+#[cfg(test)]
+mod tests_stair;
+
+/// Whether the solid's outer skin is one plane, as a sheet's is.
+fn sheet_skin(solid: &crate::view::Solid) -> bool {
+    let mut normal: Option<[f64; 3]> = None;
+    for f in solid.faces.iter().filter(|f| f.role == "outerSkin") {
+        let Some(crate::view::Surface::Plane { normal: n, .. }) = solid.surfaces.get(f.surface)
+        else {
+            return false;
+        };
+        let l = (n[0] * n[0] + n[1] * n[1] + n[2] * n[2]).sqrt();
+        let n = [n[0] / l, n[1] / l, n[2] / l];
+        match normal {
+            None => normal = Some(n),
+            Some(m) if m[0] * n[0] + m[1] * n[1] + m[2] * n[2] < 0.9999 => return false,
+            _ => {}
+        }
+    }
+    normal.is_some()
+}
+
+/// A bought part's size as it is ordered: its box in its own frame,
+/// longest side first.
+pub(super) fn order_size(solid: &crate::view::Solid) -> [f64; 3] {
+    let mut e = [0, 1, 2].map(|i| {
+        let (lo, hi) = solid
+            .vertices
+            .iter()
+            .fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), p| {
+                (lo.min(p[i]), hi.max(p[i]))
+            });
+        if hi >= lo {
+            hi - lo
+        } else {
+            0.0
+        }
+    });
+    e.sort_by(|a, b| b.total_cmp(a));
+    e
+}

@@ -175,8 +175,7 @@ pub fn write(input: Input) -> Result<DrawingsExport, String> {
                 let page = first_overflow + k;
                 let (mut c, _) = lists::begin(sheet::Paper::A4, lang, &bom_notes);
                 let area = lists::table_box(sheet::Paper::A4, &bom_notes);
-                let x = (area[2] - bom.width()).max(area[0]);
-                bom.draw(&mut c, &mut doc, page, x, area[3], r.clone());
+                bom.draw_across(&mut c, &mut doc, page, area, r.clone());
                 lists::finish(
                     &mut doc,
                     page,

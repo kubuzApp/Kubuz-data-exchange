@@ -132,6 +132,10 @@ pub fn write_dxf(view: &View) -> Result<DxfExport, String> {
     } else {
         let mut v = Vec::with_capacity(view.parts.len());
         for p in &view.parts {
+            // A bought part is ordered, not cut.
+            if p.bought {
+                continue;
+            }
             let (mirror, scale) = match p.pose() {
                 Pose::Rotation => (false, 1.0),
                 Pose::Similar { scale, det } => (det < 0.0, scale),

@@ -193,6 +193,9 @@ pub struct Key {
     pub w: f64,
     pub h: f64,
     pub part: Vec<Vec<[f64; 2]>>,
+    /// Where each of the part's pieces stands in the key, for a part too
+    /// small to see.
+    pub at: Vec<[f64; 2]>,
 }
 
 impl Remarks {
@@ -306,10 +309,43 @@ impl Remarks {
         ));
         c.width(0.3);
         c.stroke_gray(0.0);
+        let mut bb = [
+            f64::INFINITY,
+            f64::INFINITY,
+            f64::NEG_INFINITY,
+            f64::NEG_INFINITY,
+        ];
         for pl in &key.part {
             let pts: Vec<[f64; 2]> = pl.iter().map(|q| [o[0] + q[0], o[1] + q[1]]).collect();
+            for q in &pts {
+                bb = [
+                    bb[0].min(q[0]),
+                    bb[1].min(q[1]),
+                    bb[2].max(q[0]),
+                    bb[3].max(q[1]),
+                ];
+            }
             if pts.len() >= 2 {
                 c.polyline(&pts, false);
+            }
+        }
+        // A part too small to see at the key's scale (a cap, an end
+        // plate) gets a black ring round where it is.
+        if bb[0] > bb[2] || (bb[2] - bb[0]).hypot(bb[3] - bb[1]) < 2.5 {
+            c.width(0.35);
+            let r = if key.at.len() > 4 { 0.45 } else { 1.6 };
+            if key.at.len() > 4 {
+                c.width(0.25);
+            }
+            for at in &key.at {
+                let m = [o[0] + at[0], o[1] + at[1]];
+                let ring: Vec<[f64; 2]> = (0..=16)
+                    .map(|k| {
+                        let a = std::f64::consts::TAU * k as f64 / 16.0;
+                        [m[0] + r * a.cos(), m[1] + r * a.sin()]
+                    })
+                    .collect();
+                c.polyline(&ring, false);
             }
         }
         c.width(0.25);
@@ -549,6 +585,15 @@ pub fn title_values(c: &mut Content, paper: Paper, lang: Lang, v: &TitleValues) 
         let (t, h) = shrink_to(text, cell.vh, room);
         let x = bx + cell.x + vx;
         let y = by + cell.y + cell.vy;
+        // Too long for one line: two lines of the cell's height, broken at
+        // a comma or a space, rather than cut.
+        if !cell.centre && t != text {
+            if let Some((a, b)) = two_lines(text, LINE2_H, room) {
+                c.text([x, by + cell.y + 0.3 + LINE2_H + 0.4], LINE2_H, 0.0, &a);
+                c.text([x, by + cell.y + 0.3], LINE2_H, 0.0, &b);
+                return;
+            }
+        }
         if cell.centre {
             c.text_centred(x, y, h, &t);
         } else {
@@ -680,6 +725,33 @@ pub fn frame_form(
     c.solid();
     c.caps_butt_joins_round();
     Ok(c)
+}
+
+/// Text height of a value written on two lines in a title block row.
+const LINE2_H: f64 = 1.6;
+
+/// `text` broken in two at a comma or space so both halves fit `w` at
+/// height `h`; the break nearest the middle.
+fn two_lines(text: &str, h: f64, w: f64) -> Option<(String, String)> {
+    let mut best: Option<(f64, String, String)> = None;
+    for (i, ch) in text.char_indices() {
+        if ch != ' ' {
+            continue;
+        }
+        let (a, b) = (text[..i].trim_end(), text[i..].trim_start());
+        if a.is_empty() || b.is_empty() {
+            continue;
+        }
+        let (wa, wb) = (font::width(a, h), font::width(b, h));
+        if wa <= w && wb <= w {
+            let comma = if a.ends_with(',') { 0.0 } else { 1.0 };
+            let score = comma * 1000.0 + (wa - wb).abs();
+            if best.as_ref().is_none_or(|(s, _, _)| score < *s) {
+                best = Some((score, a.to_string(), b.to_string()));
+            }
+        }
+    }
+    best.map(|(_, a, b)| (a, b))
 }
 
 /// `text` at height `h`, or smaller (never under 1,8 mm), or cut with

@@ -311,6 +311,10 @@ pub fn patterns(loops: &[Vec<Seg>]) -> Vec<Pattern> {
             None => groups.push((key, vec![i])),
         }
     }
+    let round_plate = matches!(
+        loops.get(outer).map(Vec::as_slice),
+        Some([Seg::Circle { .. }])
+    );
     let mut out = Vec::new();
     for (_, members) in groups {
         let boxes: Vec<(P2, P2)> = members.iter().map(|&i| bbox(&loops[i])).collect();
@@ -330,6 +334,13 @@ pub fn patterns(loops: &[Vec<Seg>]) -> Vec<Pattern> {
                 .collect(),
         };
         let cell = [boxes[0].1[0] - boxes[0].0[0], boxes[0].1[1] - boxes[0].0[1]];
+        // Holes on the corners of a rectangle in a square-edged plate are
+        // set out from its edges in the workshop; a pitch circle is for a
+        // round plate or holes that are no rectangle.
+        let rectangle = !round_plate && corners_of_rectangle(&centres);
+        if rectangle {
+            continue;
+        }
         let (kind, order) = if circle.is_some() && members.len() >= MIN_POLAR {
             match polar(&centres) {
                 Some((centre, r, start_deg, step_deg, order)) => (
@@ -362,6 +373,16 @@ pub fn patterns(loops: &[Vec<Seg>]) -> Vec<Pattern> {
         });
     }
     out
+}
+
+/// Four centres on the corners of an axis-aligned rectangle.
+fn corners_of_rectangle(centres: &[P2]) -> bool {
+    if centres.len() != 4 {
+        return false;
+    }
+    let xs: Vec<f64> = centres.iter().map(|c| c[0]).collect();
+    let ys: Vec<f64> = centres.iter().map(|c| c[1]).collect();
+    matches!((axis(&xs), axis(&ys)), (Some((cx, _)), Some((cy, _))) if cx.len() == 2 && cy.len() == 2)
 }
 
 fn grid_field(centres: &[P2], cell: P2, n: usize) -> Option<(Kind, Vec<usize>)> {
@@ -443,6 +464,20 @@ mod tests {
         assert!((start_deg - 22.5).abs() < 1e-9 && (step_deg - 45.0).abs() < 1e-9);
         assert_eq!(p[0].cell_text(Lang::En), "8 × ⌀18");
         assert_eq!(p[0].step_text().as_deref(), Some("8 × 45°"));
+    }
+
+    #[test]
+    fn four_holes_on_the_corners_of_a_square_plate_are_set_out_from_its_edges() {
+        let mut loops = vec![square([150.0, 150.0], 150.0)];
+        for (x, y) in [(40.0, 40.0), (260.0, 40.0), (40.0, 260.0), (260.0, 260.0)] {
+            loops.push(vec![Seg::Circle { c: [x, y], r: 9.0 }]);
+        }
+        assert!(patterns(&loops).is_empty());
+        loops[0] = vec![Seg::Circle {
+            c: [150.0, 150.0],
+            r: 150.0,
+        }];
+        assert!(matches!(patterns(&loops)[0].kind, Kind::Polar { .. }));
     }
 
     #[test]

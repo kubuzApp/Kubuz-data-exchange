@@ -161,6 +161,14 @@ pub fn anchors_where(
     for (k, (_, p)) in longest {
         best.entry(k).or_insert((0.0, p));
     }
+    for (o, c) in &iso.hidden {
+        if let Some(key) = key_of(*o) {
+            let p = pm(*c);
+            if keep(p) {
+                best.entry(key).or_insert((-1.0, p));
+            }
+        }
+    }
     let mut v: Vec<(usize, P2)> = best.into_iter().map(|(k, (_, p))| (k, p)).collect();
     v.sort_by_key(|(k, _)| *k);
     v

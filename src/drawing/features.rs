@@ -50,6 +50,15 @@ pub struct Circle {
     pub r: f64,
 }
 
+/// A round blind bore milled into a skin (a hinge cup): located like a
+/// hole, called out with its depth.
+#[derive(Clone, Debug)]
+pub struct Pocket {
+    pub c: P2,
+    pub r: f64,
+    pub depth: f64,
+}
+
 #[derive(Clone, Debug)]
 pub struct Arc {
     pub c: P2,
@@ -109,6 +118,14 @@ pub struct Features {
     pub xs: Vec<Ordinate>,
     pub ys: Vec<Ordinate>,
     pub max: P2,
+    /// Centre lines drawn over the view that are no edge of the part (the
+    /// axis of a tube, of a bore in its side wall): no ordinate comes from
+    /// them, but a callout keeps off them.
+    pub marks: Vec<[P2; 2]>,
+    /// The symmetry line of a bar whose holes sit on it: drawn as a centre
+    /// line and in `marks`, in place of the holes' cross ordinate.
+    pub symmetry: Vec<[P2; 2]>,
+    pub pockets: Vec<Pocket>,
 }
 
 pub fn features(blank: &Blank) -> Features {
@@ -352,6 +369,18 @@ pub fn features(blank: &Blank) -> Features {
             b: b.b,
         });
     }
+    for m in &blank.mills {
+        if m.through || m.countersink.is_some() {
+            continue;
+        }
+        if let [Seg::Circle { c, r }] = merge(&m.segs).as_slice() {
+            f.pockets.push(Pocket {
+                c: *c,
+                r: *r,
+                depth: m.depth,
+            });
+        }
+    }
     f.collect_ordinates();
     f
 }
@@ -583,6 +612,10 @@ impl Features {
         for (i, c) in self.circles.iter().enumerate() {
             xs.push((c.c[0], format!("circle:{i}"), c.c));
             ys.push((c.c[1], format!("circle:{i}"), c.c));
+        }
+        for (i, c) in self.pockets.iter().enumerate() {
+            xs.push((c.c[0], format!("circle:pocket{i}"), c.c));
+            ys.push((c.c[1], format!("circle:pocket{i}"), c.c));
         }
         for (i, sl) in self.slots.iter().enumerate() {
             xs.push((sl.centre[0], format!("slot:{i}"), sl.centre));

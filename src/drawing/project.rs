@@ -94,6 +94,43 @@ pub struct Topology {
     /// Whether two of the vertex's edges run through it with one tangent
     /// (the end of a fillet): such a vertex is no corner.
     pub tangent_junction: Vec<bool>,
+    /// Whether the edge only splits one surface (a round bar written as
+    /// quarter cylinders): no edge of the part, drawn only where it is
+    /// the outline.
+    pub seam: Vec<bool>,
+}
+
+/// Whether faces `a` and `b` lie on one surface.
+fn same_surface(solid: &Solid, a: usize, b: usize) -> bool {
+    let (Some(fa), Some(fb)) = (solid.faces.get(a), solid.faces.get(b)) else {
+        return false;
+    };
+    if fa.surface == fb.surface {
+        return true;
+    }
+    match (
+        solid.surfaces.get(fa.surface),
+        solid.surfaces.get(fb.surface),
+    ) {
+        (
+            Some(Surface::Cylinder {
+                origin: o1,
+                axis: a1,
+                radius: r1,
+            }),
+            Some(Surface::Cylinder {
+                origin: o2,
+                axis: a2,
+                radius: r2,
+            }),
+        ) => {
+            let (u, v) = (unit(*a1), unit(*a2));
+            let d = sub(*o2, *o1);
+            let off = sub(d, scale(u, dot(d, u)));
+            (r1 - r2).abs() < 1e-6 && dot(u, v).abs() > 1.0 - 1e-9 && norm(off) < 1e-4
+        }
+        _ => false,
+    }
 }
 
 pub fn topology(solid: &Solid) -> Topology {
@@ -123,6 +160,7 @@ pub fn topology(solid: &Solid) -> Topology {
         }
     }
     let mut smooth = vec![false; ne];
+    let mut seam = vec![false; ne];
     let mut chord = vec![0.0; ne];
     for (ei, e) in solid.edges.iter().enumerate() {
         let (Some(a), Some(b)) = (solid.vertices.get(e.start), solid.vertices.get(e.end)) else {
@@ -135,6 +173,7 @@ pub fn topology(solid: &Solid) -> Topology {
             let n1 = face_normal(solid, fs[0], m);
             let n2 = face_normal(solid, fs[1], m);
             smooth[ei] = dot(n1, n2).abs() > SMOOTH_COS;
+            seam[ei] = smooth[ei] && same_surface(solid, fs[0], fs[1]);
         } else if fs.len() == 1 && fs[0] < solid.faces.len() {
             // Used twice by one face (a seam): smooth.
             smooth[ei] = true;
@@ -155,6 +194,7 @@ pub fn topology(solid: &Solid) -> Topology {
         chord,
         on_skin,
         tangent_junction,
+        seam,
     }
 }
 
@@ -594,10 +634,13 @@ pub fn thin(pts: &[P2], eps: f64) -> Vec<P2> {
     let l = (d[0] * d[0] + d[1] * d[1]).sqrt();
     let mut worst = (0.0, 0);
     for (i, p) in pts.iter().enumerate().skip(1).take(pts.len() - 2) {
+        // To the chord as a segment, not a line: a run that doubles back
+        // past its ends along the chord keeps its far points.
         let dist = if l < 1e-12 {
             dist2(*p, a)
         } else {
-            ((p[0] - a[0]) * d[1] - (p[1] - a[1]) * d[0]).abs() / l
+            let t = (((p[0] - a[0]) * d[0] + (p[1] - a[1]) * d[1]) / (l * l)).clamp(0.0, 1.0);
+            dist2(*p, [a[0] + d[0] * t, a[1] + d[1] * t])
         };
         if dist > worst.0 {
             worst = (dist, i);
@@ -906,6 +949,13 @@ pub fn project(solid: &Solid, topo: &Topology, basis: Basis, thickness: f64) -> 
                             for pair in hs.chunks(2) {
                                 if pair.len() == 2 && pair[1] - pair[0] > 0.05 {
                                     let n = (((pair[1] - pair[0]) / step).ceil() as usize).max(1);
+                                    // Tested a little outward on paper, as
+                                    // the surface turns away along the view
+                                    // here and its own nearer points would
+                                    // hide it (a tube's lower outline).
+                                    sil_probe.resize(silhouettes.len(), Vec::new());
+                                    let radial = add(scale(e1, th.cos()), scale(e2, th.sin()));
+                                    sil_probe.push(vec![radial; n + 1]);
                                     silhouettes.push(
                                         (0..=n)
                                             .map(|i| {
@@ -989,8 +1039,30 @@ pub fn project(solid: &Solid, topo: &Topology, basis: Basis, thickness: f64) -> 
                 .map(|&fi| slope(solid, fi, *p, &basis))
                 .fold(0.0, f64::max);
             let tol = TOL_BASE + 0.75 * buf.px * sl;
-            let q = fine2[ei][i];
-            let behind = basis.depth(*p) - buf.at(q);
+            // A seam of a round face that lies on its outline is tested a
+            // little outward on paper, like the silhouettes (a tube's lower
+            // edge would else hide behind its own surface).
+            let round = faces.iter().find(|&&fi| {
+                matches!(
+                    solid.surfaces.get(solid.faces[fi].surface),
+                    Some(Surface::Cylinder { .. } | Surface::Cone { .. } | Surface::Torus { .. })
+                )
+            });
+            let q = match round {
+                Some(&fi) if sl >= MAX_SLOPE - 1e-9 => {
+                    basis.xy(add(*p, scale(face_normal(solid, fi, *p), 2.0 * buf.px)))
+                }
+                _ => fine2[ei][i],
+            };
+            // The nearest of the pixel and its four neighbours: an edge on
+            // the rim of a face it bounds reads the face's own depth there,
+            // not a neighbour's rounding (a bar's end rim seen at an angle
+            // would else break into dashes).
+            let px = buf.px;
+            let behind = [[0.0, 0.0], [px, 0.0], [-px, 0.0], [0.0, px], [0.0, -px]]
+                .iter()
+                .map(|o| basis.depth(*p) - buf.at([q[0] + o[0], q[1] + o[1]]))
+                .fold(f64::INFINITY, f64::min);
             st.push(if behind <= tol {
                 State::Visible
             } else if behind <= thickness + 0.1 {
@@ -1055,10 +1127,29 @@ pub fn project(solid: &Solid, topo: &Topology, basis: Basis, thickness: f64) -> 
             }
         }
     }
+    // Holes seen from the side are drawn by their bores (below), not by
+    // their rims seen edge-on.
+    let mut rim = vec![false; solid.edges.len()];
+    let walls = if side_bores(solid, &basis) {
+        rounds(solid, topo, &["wall"])
+    } else {
+        vec![]
+    };
+    for r in walls {
+        if dot(r.axis, basis.d).abs() > 1e-6 {
+            continue;
+        }
+        for (ei, fs) in topo.faces_of_edge.iter().enumerate() {
+            if fs.iter().any(|f| r.faces.contains(f)) {
+                rim[ei] = true;
+            }
+        }
+    }
     // Mask of the visible sharp lines; hidden and smooth samples under it
     // are dropped.
     for (ei, st) in states.iter().enumerate() {
-        if topo.smooth[ei] {
+        // A rim left out for its bore hides no outline under it.
+        if topo.smooth[ei] || rim[ei] {
             continue;
         }
         for (i, s) in st.iter().enumerate() {
@@ -1083,12 +1174,13 @@ pub fn project(solid: &Solid, topo: &Topology, basis: Basis, thickness: f64) -> 
         smooth_states(st);
     }
 
-    // A seam (an edge one face uses both ways) where the view grazes the
-    // face is the silhouette there: drawn as an outline, not a tangent.
+    // A smooth edge (a seam, or where a round corner meets a flat side)
+    // where the view grazes the faces is the silhouette there: drawn as
+    // an outline, not a tangent (ISO 128-2: visible outlines are wide).
     let seam_outline: Vec<bool> = (0..solid.edges.len())
         .map(|ei| {
             let fs = &topo.faces_of_edge[ei];
-            if !topo.smooth[ei] || fs.len() != 2 || fs[0] != fs[1] {
+            if !topo.smooth[ei] || fs.is_empty() || fs[0] >= solid.faces.len() {
                 return false;
             }
             let m = fine[ei].mid();
@@ -1111,6 +1203,9 @@ pub fn project(solid: &Solid, topo: &Topology, basis: Basis, thickness: f64) -> 
             Kind::Circle { axis, .. } => dot(axis, basis.d).abs() < 1e-6,
             _ => false,
         };
+        if rim[ei] {
+            continue;
+        }
         let mut i = 0;
         while i < st.len() {
             let state = st[i];
@@ -1118,7 +1213,10 @@ pub fn project(solid: &Solid, topo: &Topology, basis: Basis, thickness: f64) -> 
             while j + 1 < st.len() && st[j + 1] == state {
                 j += 1;
             }
-            let drawn = state == State::Visible || (state == State::Hidden && !topo.smooth[ei]);
+            // A seam is no edge of the part: only where it is the outline.
+            let drawn = (state == State::Visible
+                || (state == State::Hidden && (!topo.smooth[ei] || seam_outline[ei])))
+                && (!topo.seam[ei] || seam_outline[ei]);
             if drawn && j > i {
                 let out = if topo.smooth[ei] && !seam_outline[ei] {
                     &mut smooth
@@ -1304,6 +1402,7 @@ pub fn project(solid: &Solid, topo: &Topology, basis: Basis, thickness: f64) -> 
             });
         }
     }
+    hidden.extend(hole_bores(solid, topo, &basis));
     let outline = outline(&buf, &visible, &smooth, &snap_circles, &edge_lines, bound);
     // A traced corner can sit a little outside the material where two
     // lines meet past a relief: the view's extent is that corner.
@@ -1859,6 +1958,161 @@ pub fn coincident_circles(circles: &[PCircle], tol: f64) -> Vec<Vec<usize>> {
         }
     }
     groups
+}
+
+/// A closed round: faces on one cylinder that close around it, with the
+/// cylinder's origin, unit axis, radius and extent along the axis.
+pub struct Round {
+    pub faces: Vec<usize>,
+    pub origin: P3,
+    pub axis: P3,
+    pub radius: f64,
+    pub span: (f64, f64),
+}
+
+/// The closed rounds of faces with one of `roles`: a bar's or tube's
+/// skins, or the bores of holes (`wall`).
+pub fn rounds(solid: &Solid, topo: &Topology, roles: &[&str]) -> Vec<Round> {
+    let cyl = |fi: usize| {
+        let f = solid.faces.get(fi)?;
+        if !roles.contains(&f.role.as_str()) {
+            return None;
+        }
+        match solid.surfaces.get(f.surface) {
+            Some(Surface::Cylinder {
+                origin,
+                axis,
+                radius,
+            }) => Some((*origin, unit(*axis), *radius)),
+            _ => None,
+        }
+    };
+    let mut groups: Vec<Vec<usize>> = Vec::new();
+    for fi in 0..solid.faces.len() {
+        if cyl(fi).is_none() {
+            continue;
+        }
+        match groups.iter_mut().find(|g| same_surface(solid, g[0], fi)) {
+            Some(g) => g.push(fi),
+            None => groups.push(vec![fi]),
+        }
+    }
+    let mut out = Vec::new();
+    for g in groups {
+        let Some((origin, axis, radius)) = cyl(g[0]) else {
+            continue;
+        };
+        // Closed: as many seams between the group's faces as faces.
+        let seams = (0..solid.edges.len())
+            .filter(|&ei| {
+                let fs = &topo.faces_of_edge[ei];
+                topo.seam[ei] && fs.len() == 2 && g.contains(&fs[0]) && g.contains(&fs[1])
+            })
+            .count();
+        if seams != g.len() {
+            continue;
+        }
+        let mut t = (f64::INFINITY, f64::NEG_INFINITY);
+        for &fi in &g {
+            for lp in &solid.faces[fi].loops {
+                for le in lp {
+                    let e = solid.edges[le.edge];
+                    for v in [e.start, e.end] {
+                        if let Some(p) = solid.vertices.get(v) {
+                            let x = dot(sub(*p, origin), axis);
+                            t = (t.0.min(x), t.1.max(x));
+                        }
+                    }
+                }
+            }
+        }
+        if t.1 - t.0 <= 1e-6 || !t.0.is_finite() {
+            continue;
+        }
+        out.push(Round {
+            faces: g,
+            origin,
+            axis,
+            radius,
+            span: t,
+        });
+    }
+    out
+}
+
+/// Holes seen from the side are drawn as bores only on a bar looked at
+/// from the side; along a bar the section shows no holes, and a plate
+/// keeps its rims on the edge.
+fn side_bores(solid: &Solid, basis: &Basis) -> bool {
+    super::bar::axis(solid).is_some_and(|ax| dot(ax, basis.d).abs() < 0.9999)
+}
+
+/// Holes seen from the side: each bore's two sides, hidden in the
+/// material (ISO 128-2: hidden outlines dashed).
+pub fn hole_bores(solid: &Solid, topo: &Topology, basis: &Basis) -> Vec<Seg> {
+    let mut out = Vec::new();
+    if !side_bores(solid, basis) {
+        return out;
+    }
+    for r in rounds(solid, topo, &["wall"]) {
+        if dot(r.axis, basis.d).abs() > 1e-6 {
+            continue;
+        }
+        let a = basis.xy(add(r.origin, scale(r.axis, r.span.0)));
+        let b = basis.xy(add(r.origin, scale(r.axis, r.span.1)));
+        let l = (b[0] - a[0]).hypot(b[1] - a[1]);
+        if l < 1e-6 {
+            continue;
+        }
+        let n = [-(b[1] - a[1]) / l * r.radius, (b[0] - a[0]) / l * r.radius];
+        for k in [-1.0, 1.0] {
+            out.push(Seg::Line {
+                a: [a[0] + k * n[0], a[1] + k * n[1]],
+                b: [b[0] + k * n[0], b[1] + k * n[1]],
+            });
+        }
+    }
+    out
+}
+
+/// The centre lines a view shows: the axis of a round bar or tube, and of
+/// every hole seen from the side (one line through all the walls a hole
+/// crosses).
+pub fn centre_axes(solid: &Solid, basis: &Basis) -> Vec<(P2, P2)> {
+    let topo = topology(solid);
+    let mut out: Vec<(P2, P2)> = Vec::new();
+    let roles: &[&str] = if side_bores(solid, basis) {
+        &["outerSkin", "innerSkin", "wall"]
+    } else {
+        &["outerSkin", "innerSkin"]
+    };
+    for r in rounds(solid, &topo, roles) {
+        if dot(r.axis, basis.d).abs() > 1e-6 {
+            continue;
+        }
+        let a = basis.xy(add(r.origin, scale(r.axis, r.span.0)));
+        let b = basis.xy(add(r.origin, scale(r.axis, r.span.1)));
+        // One line per axis: a tube's two skins, a hole through two walls.
+        let l = (b[0] - a[0]).hypot(b[1] - a[1]);
+        let u = [(b[0] - a[0]) / l, (b[1] - a[1]) / l];
+        let on = |p: P2, q: P2| {
+            let w = [q[0] - p[0], q[1] - p[1]];
+            (w[0] * u[1] - w[1] * u[0]).abs() < 1e-3
+        };
+        let along = |p: P2| p[0] * u[0] + p[1] * u[1];
+        match out
+            .iter_mut()
+            .find(|(p, q)| on(a, *p) && on(a, *q) && (along(*q) - along(*p)).abs() > 0.0)
+        {
+            Some(line) => {
+                let mut pts = [line.0, line.1, a, b];
+                pts.sort_by(|x, y| along(*x).total_cmp(&along(*y)));
+                *line = (pts[0], pts[3]);
+            }
+            None => out.push((a, b)),
+        }
+    }
+    out
 }
 
 #[cfg(test)]

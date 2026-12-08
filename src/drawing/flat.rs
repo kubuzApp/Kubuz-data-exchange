@@ -267,7 +267,9 @@ fn notes(blank: &Blank, f: &Features, info: &SheetInfo, lang: Lang, sections: bo
     // Material, thickness, sizes and the DXF file stand in the title
     // block; here only what the title block cannot say.
     let mut v = vec![format!("{}.", capital(lang.t("flat_sub")))];
-    v.push(lang.t("chain_note").to_string());
+    if !blank.bends.is_empty() {
+        v.push(lang.t("chain_note").to_string());
+    }
     if f.minor > 0 {
         v.push(lang.t("minor_note").to_string());
     }
@@ -542,15 +544,20 @@ pub(crate) fn weight(
     material: &str,
     meta: &Meta,
 ) -> Option<f64> {
-    let density = match meta.densities.get(material) {
-        Some(d) => *d,
-        None => density(material)?,
-    };
+    let density = density_of(material, meta)?;
     if t <= 0.0 {
         return None;
     }
     let _ = blank;
     Some(net_area(f) * 1e-6 * t * 1e-3 * density)
+}
+
+/// The material's density in kg/m³: the meta's, else the one its name says.
+pub(crate) fn density_of(material: &str, meta: &Meta) -> Option<f64> {
+    match meta.densities.get(material) {
+        Some(d) => Some(*d),
+        None => density(material),
+    }
 }
 
 /// The blank's area less its holes, mm².
@@ -575,11 +582,110 @@ pub(crate) fn net_area(f: &Features) -> f64 {
     area
 }
 
+/// Whether the material is glass or a clear plastic one sees through.
+pub(crate) fn glass(material: &str) -> bool {
+    let m = material.to_uppercase();
+    ["GLAS", "VERRE", "VSG", "ESG", "PMMA", "PLEXI"]
+        .iter()
+        .any(|k| m.contains(k))
+}
+
+/// Whether the material is one a laser cuts and a press brake bends: not
+/// wood, board, glass, stone or rubber (an unknown name counts as metal).
+pub(crate) fn metal(material: &str) -> bool {
+    let m = material.to_uppercase();
+    plastic(material).is_none()
+        && ![
+            "CONCRETE",
+            "BETON",
+            "BÉTON",
+            "GLAS",
+            "VERRE",
+            "VSG",
+            "ESG",
+            "MDF",
+            "HPL",
+            "TRESPA",
+            "EPDM",
+            "RUBBER",
+            "CAOUTCHOUC",
+            "OAK",
+            "EIK",
+            "CHÊNE",
+            "CHENE",
+            "BEECH",
+            "BEUK",
+            "HÊTRE",
+            "WOOD",
+            "HOUT",
+            "BOIS",
+            "TIMBER",
+            "PINE",
+            "GRENEN",
+            "SPRUCE",
+            "VUREN",
+            "LARCH",
+            "LARIKS",
+            "MULTIPLEX",
+            "PLYWOOD",
+            "OSB",
+            "VENEER",
+            "FINEER",
+            "PLACAGE",
+            "STONE",
+            "STEEN",
+            "PIERRE",
+            "GRANIET",
+            "GRANITE",
+            "COMPOSITE",
+            "COMPOSIET",
+            "DIBOND",
+            "ALUCOBOND",
+        ]
+        .iter()
+        .any(|n| m.contains(n))
+}
+
 /// Densities in kg/m³ by material name, for the weight when the meta
 /// gives none.
+/// A plastic named by its code or name as a word ("PE zwart", "PA6",
+/// "Plexiglas"): its density in kg/m³.
+fn plastic(material: &str) -> Option<f64> {
+    let m = material.to_uppercase();
+    let words: Vec<&str> = m
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|w| !w.is_empty())
+        .collect();
+    let word = |codes: &[&str]| {
+        words.iter().any(|w| {
+            codes.iter().any(|c| {
+                *w == *c || (w.starts_with(c) && w[c.len()..].chars().all(|d| d.is_ascii_digit()))
+            })
+        })
+    };
+    let has = |needles: &[&str]| needles.iter().any(|n| m.contains(n));
+    if word(&["PE", "HDPE", "PEHD", "LDPE", "PE500", "PE1000"]) || has(&["POLYETH"]) {
+        Some(950.0)
+    } else if word(&["PP"]) || has(&["POLYPROP"]) {
+        Some(900.0)
+    } else if word(&["PVC"]) {
+        Some(1400.0)
+    } else if word(&["PA", "NYLON"]) || has(&["POLYAMID"]) {
+        Some(1140.0)
+    } else if word(&["POM", "DELRIN"]) {
+        Some(1410.0)
+    } else if word(&["PMMA"]) || has(&["PLEXI", "ACRYL"]) {
+        Some(1190.0)
+    } else if word(&["PC"]) || has(&["POLYCARB"]) {
+        Some(1200.0)
+    } else {
+        None
+    }
+}
+
 pub fn density(material: &str) -> Option<f64> {
     let m: String = material
-        .to_ascii_uppercase()
+        .to_uppercase()
         .chars()
         .filter(|c| !c.is_whitespace() && *c != '-' && *c != '_')
         .collect();
@@ -588,6 +694,49 @@ pub fn density(material: &str) -> Option<f64> {
     }
     let has = |needles: &[&str]| needles.iter().any(|n| m.contains(n));
     let starts = |needles: &[&str]| needles.iter().any(|n| m.starts_with(n));
+    if let Some(d) = plastic(material) {
+        return Some(d);
+    }
+    // Building materials before metals: "C25/30" is concrete, not a C45 steel.
+    if has(&["CONCRETE", "BETON", "BÉTON"]) {
+        return Some(2400.0);
+    }
+    if has(&["GLAS", "VERRE", "VSG", "ESG"]) {
+        return Some(2500.0);
+    }
+    // An aluminium composite panel: two skins round a plastic core.
+    if has(&["COMPOSITE", "COMPOSIET", "DIBOND", "ALUCOBOND"]) {
+        return Some(1500.0);
+    }
+    if has(&["MDF"]) {
+        return Some(750.0);
+    }
+    if has(&["HPL", "TRESPA"]) {
+        return Some(1400.0);
+    }
+    if has(&["EPDM", "RUBBER", "CAOUTCHOUC"]) {
+        return Some(1200.0);
+    }
+    if has(&["OAK", "EIK", "CHÊNE", "CHENE", "BEECH", "BEUK", "HÊTRE"]) {
+        return Some(700.0);
+    }
+    if has(&[
+        "WOOD",
+        "HOUT",
+        "BOIS",
+        "TIMBER",
+        "PINE",
+        "GRENEN",
+        "SPRUCE",
+        "VUREN",
+        "LARCH",
+        "LARIKS",
+        "MULTIPLEX",
+        "PLYWOOD",
+        "OSB",
+    ]) {
+        return Some(550.0);
+    }
     // Stainless before steel: "1.4301" and "304" are not "S355".
     if has(&["INOX", "RVS", "STAINLESS", "EDELSTAHL"])
         || starts(&["1.43", "1.44", "1.45", "1.46", "X"])
@@ -720,16 +869,21 @@ pub fn sheet(
         weight: weight(blank, &f, t, info.material, meta)
             .map(kg)
             .unwrap_or_default(),
-        extents: extents
-            .map(|e| {
-                format!(
-                    "{} × {} × {}",
-                    text::mm(e[0]),
-                    text::mm(e[1]),
-                    text::mm(e[2])
-                )
-            })
-            .unwrap_or_default(),
+        extents: match f.loops.as_slice() {
+            [lp] if matches!(lp.as_slice(), [Seg::Circle { .. }]) => {
+                format!("⌀{} × {}", text::mm(blank.max[0]), text::mm(t))
+            }
+            _ => extents
+                .map(|e| {
+                    format!(
+                        "{} × {} × {}",
+                        text::mm(e[0]),
+                        text::mm(e[1]),
+                        text::mm(e[2])
+                    )
+                })
+                .unwrap_or_default(),
+        },
         blank: format!("{} × {}", text::mm(blank.max[0]), text::mm(blank.max[1])),
         file: format!("{}.dxf", info.part_ids[0]),
         general: lang.t("deburr").to_string(),
@@ -949,7 +1103,18 @@ pub fn sheet(
             io[0] + iso.bbox[2] * ss,
             io[1] + iso.bbox[3] * ss,
         ];
-        c.text_centred((bbox[0] + bbox[2]) / 2.0, bbox[3] + 2.0, 4.0, &title);
+        // Over the picture's highest point, so a slanted picture keeps its
+        // scale beside it, not over the empty corner of its box.
+        let top = iso
+            .polylines
+            .iter()
+            .flatten()
+            .map(|q| [io[0] + q[0] * ss, io[1] + q[1] * ss])
+            .max_by(|a, b| a[1].total_cmp(&b[1]))
+            .map_or((bbox[0] + bbox[2]) / 2.0, |q| q[0]);
+        let half = crate::pdf::font::width(&title, 4.0) / 2.0;
+        let x = top.clamp(bbox[0] + half, (bbox[2] - half).max(bbox[0] + half));
+        c.text_centred(x, bbox[3] + 2.0, 4.0, &title);
         iso_report = Some(IsoReport {
             scale: text::scale(ss),
             scale_factor: ss,

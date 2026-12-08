@@ -26,6 +26,7 @@ fn at<'a>(shape: Shape<'a>, x: f64) -> Instance<'a> {
         matrix: EYE,
         position: [x, 0.0, 0.0],
         tag: None,
+        clear: false,
     }
 }
 
@@ -132,6 +133,8 @@ fn picture(owners: &[usize]) -> Iso {
         owner: owners.to_vec(),
         thin: vec![false; owners.len()],
         bbox: [0.0, 0.0, 1.0, 1.0],
+        hidden: Vec::new(),
+        boxes: Vec::new(),
     }
 }
 
