@@ -856,7 +856,7 @@ pub fn write_drawings(view: &View, meta: &Meta) -> Result<DrawingsExport, String
             )
         });
         m.summary = Summary {
-            material: materials.join(", "),
+            material: lists::materials_text(&materials, &merged, lang),
             weight: lists::total_kg(&merged, lang, true),
             extents: extents.unwrap_or_default(),
         };
@@ -1345,7 +1345,7 @@ pub fn write_drawings(view: &View, meta: &Meta) -> Result<DrawingsExport, String
                         )
                     });
                     m.summary = Summary {
-                        material: materials.join(", "),
+                        material: lists::materials_text(&materials, &group_rows, lang),
                         weight: lists::total_kg(&group_rows, lang, true),
                         extents: extents.unwrap_or_default(),
                     };

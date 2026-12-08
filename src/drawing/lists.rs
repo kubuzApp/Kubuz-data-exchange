@@ -466,7 +466,18 @@ pub fn total_kg(rows: &[Row], lang: Lang, short: bool) -> String {
         "unweighed"
     };
     match total_weight(rows) {
-        None => String::new(),
+        // Bought parts the app gives no weight: say so rather than leave
+        // the title block's weight empty.
+        None if rows.is_empty() || !short || rows.iter().any(|r| r.route != Route::Bought) => {
+            String::new()
+        }
+        None => format!(
+            "- ({})",
+            lang.t(key).replace(
+                "{}",
+                &rows.iter().map(Row::quantity).sum::<usize>().to_string()
+            )
+        ),
         Some((w, 0)) => format!("{} kg", kg(w)),
         Some((w, n)) => format!(
             "{} kg ({})",
@@ -512,10 +523,23 @@ fn dm2(mm2: f64) -> String {
     s.replace('.', ",")
 }
 
+/// The title block's materials: each in the sheet's language, or
+/// "Aankoop" when every part is bought.
+pub fn materials_text(materials: &[&str], rows: &[Row], lang: Lang) -> String {
+    if materials.is_empty() && rows.iter().any(|r| r.route == Route::Bought) {
+        return lang.t("route_bought").to_string();
+    }
+    materials
+        .iter()
+        .map(|m| text::material(m, lang))
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
 fn material_line(material: &str, t: f64, lang: Lang) -> String {
     let mut s = String::new();
     if !material.is_empty() {
-        s.push_str(material);
+        s.push_str(&text::material(material, lang));
     }
     if t > 0.0 {
         if !s.is_empty() {
@@ -565,7 +589,7 @@ pub fn bom_table(rows: &[Row], lang: Lang) -> Table {
                 if r.route == Route::Bought {
                     lang.t("route_bought").to_string()
                 } else {
-                    r.material.clone()
+                    text::material(&r.material, lang)
                 },
                 if r.thickness > 0.0 && r.route != Route::Bought {
                     text::mm(r.thickness)

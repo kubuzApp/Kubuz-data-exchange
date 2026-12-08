@@ -866,7 +866,7 @@ pub fn sheet(
         approved: meta.approved_by.clone(),
         approved_date: meta.approved_date.clone(),
         scale: scale_text.clone(),
-        material: info.material.to_string(),
+        material: text::material(info.material, lang),
         thickness: if t > 0.0 {
             format!("{} mm", text::mm(t))
         } else {
@@ -892,7 +892,11 @@ pub fn sheet(
         },
         blank: format!("{} × {}", text::mm(blank.max[0]), text::mm(blank.max[1])),
         file: format!("{}.dxf", info.part_ids[0]),
-        general: lang.t("deburr").to_string(),
+        general: if metal(info.material) {
+            lang.t("deburr").to_string()
+        } else {
+            String::new()
+        },
     };
     sheet::title_values(&mut c, paper, lang, &tv);
 
@@ -1211,7 +1215,7 @@ pub fn sheet(
         scale_factor: s,
         origin: o,
         blank: blank.max,
-        material: info.material.to_string(),
+        material: text::material(info.material, lang),
         thickness: t,
         dimensions,
         chains,
