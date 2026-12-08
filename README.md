@@ -580,6 +580,15 @@ no metal. A bend order the tooling cannot reach is left to the bender, not
 written as a question on the sheet. Rolled I and H sections (IPE, HEA, HEB)
 are named by their trade name.
 
+Round 19: a cut-out that is a regular polygon with an even number of sides
+(the hexagons of a castellated web) is located by its centre like a hole
+and called out by its size across the flats (`zeshoek SW 90`). A corner at
+the end of a slanted outline edge is set out on both chains, so a tapered
+web or a slanted end can be marked out. A tube beside a mast is part of the
+mast: it gives no line of the set-out grid. What hangs between the posts
+clear of the floor (a gate's leaves) gets a level for its underside and its
+top.
+
 Besides the file the export describes every sheet (`sheets`): its kind
 (`flat` or `folded`), paper, scale, where the blank sits, material, every
 chain with its stations and the features that put them there, every section

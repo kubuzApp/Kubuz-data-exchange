@@ -158,6 +158,66 @@ fn bbox(lp: &[Seg]) -> (P2, P2) {
     (lo, hi)
 }
 
+/// A cut-out that is a regular polygon with an even number of sides (a
+/// hexagon in a castellated web): located by its centre and given by the
+/// size across its flats; the DXF carries its turn.
+#[derive(Clone, Debug)]
+pub struct Gon {
+    pub lp: usize,
+    pub centre: P2,
+    pub sides: usize,
+    pub flats: f64,
+}
+
+/// Edges and corner radii of a regular polygon agree to this share.
+const GON_TOL: f64 = 0.005;
+
+/// The regular polygon a loop is, if it is one: six to twelve straight
+/// sides, an even number, all as long, every corner as far from the
+/// centre.
+pub fn gon_of(lp: usize, segs: &[Seg]) -> Option<Gon> {
+    let n = segs.len();
+    if !(6..=12).contains(&n) || !n.is_multiple_of(2) {
+        return None;
+    }
+    let mut pts = Vec::with_capacity(n);
+    for s in segs {
+        let Seg::Line { a, .. } = *s else {
+            return None;
+        };
+        pts.push(a);
+    }
+    let centre = [
+        pts.iter().map(|p| p[0]).sum::<f64>() / n as f64,
+        pts.iter().map(|p| p[1]).sum::<f64>() / n as f64,
+    ];
+    let r = pts.iter().map(|p| dist(*p, centre)).sum::<f64>() / n as f64;
+    let side = segs.iter().map(seg_len).sum::<f64>() / n as f64;
+    let even = |v: f64, m: f64| (v - m).abs() <= GON_TOL * m;
+    if r < 1e-6
+        || !pts.iter().all(|p| even(dist(*p, centre), r))
+        || !segs.iter().all(|s| even(seg_len(s), side))
+    {
+        return None;
+    }
+    Some(Gon {
+        lp,
+        centre,
+        sides: n,
+        flats: 2.0 * r * (std::f64::consts::PI / n as f64).cos(),
+    })
+}
+
+/// `zeshoek SW 90`: a regular polygon by its size across the flats.
+pub fn gon_text(sides: usize, flats: f64, lang: Lang) -> String {
+    let name = match sides {
+        6 => lang.t("gon_6").to_string(),
+        8 => lang.t("gon_8").to_string(),
+        n => lang.t("gon_n").replace("{n}", &n.to_string()),
+    };
+    format!("{name} {} {}", lang.t("across_flats"), text::mm(flats))
+}
+
 /// The slot a loop is, if it is one: two parallel lines and two
 /// semicircles of the same radius, each arc's chord equal to the width.
 pub fn slot_of(lp: usize, segs: &[Seg]) -> Option<Slot> {

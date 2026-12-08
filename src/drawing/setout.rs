@@ -28,7 +28,8 @@ pub struct SetOut {
     /// The distinct centres along x and y, ascending.
     pub xs: Vec<f64>,
     pub ys: Vec<f64>,
-    /// The posts' tops, ascending, one per height.
+    /// The heights worth a level, ascending, one per height: the posts'
+    /// tops and the underside and top of what hangs between them.
     pub tops: Vec<f64>,
 }
 
@@ -62,6 +63,54 @@ fn stands(all: &[[f64; 6]], b: &[f64; 6], c: [f64; 2], depth: usize) -> bool {
         })
 }
 
+/// One post per place: a post whose plan comes closer to a bigger one
+/// than its own width is part of it (a mast with a sleeve or a second
+/// tube beside it), so it gives no line of the grid.
+fn apart(mut posts: Vec<[f64; 6]>) -> Vec<[f64; 6]> {
+    let area = |b: &[f64; 6]| (b[3] - b[0]) * (b[4] - b[1]);
+    posts.sort_by(|a, b| area(b).total_cmp(&area(a)));
+    let mut out: Vec<[f64; 6]> = Vec::new();
+    for b in posts {
+        let w = (b[3] - b[0]).min(b[4] - b[1]);
+        let near = out.iter().any(|o| {
+            let gx = (o[0] - b[3]).max(b[0] - o[3]);
+            let gy = (o[1] - b[4]).max(b[1] - o[4]);
+            gx.max(gy) < w
+        });
+        if !near {
+            out.push(b);
+        }
+    }
+    out
+}
+
+/// The underside and top of what hangs between the posts clear of the
+/// floor (a gate's leaves: their clearance and height, ISO 129-1 levels):
+/// parts within the posts' grid on the plan whose feet stand higher than
+/// a post's foot may.
+fn hung(all: &[[f64; 6]], posts: &[[f64; 6]]) -> Vec<f64> {
+    let lo = |k: usize| posts.iter().map(|b| b[k]).fold(f64::INFINITY, f64::min);
+    let hi = |k: usize| posts.iter().map(|b| b[k]).fold(f64::NEG_INFINITY, f64::max);
+    let (x0, y0, x1, y1, top) = (lo(0), lo(1), hi(3), hi(4), hi(5));
+    let between: Vec<&[f64; 6]> = all
+        .iter()
+        .filter(|b| !posts.contains(b))
+        .filter(|b| {
+            b[0] >= x0 - SAME && b[3] <= x1 + SAME && b[1] >= y0 - SAME && b[4] <= y1 + SAME
+        })
+        .filter(|b| b[2] > FOOT && b[5] < top - SAME)
+        .collect();
+    if between.is_empty() {
+        return Vec::new();
+    }
+    let under = between.iter().map(|b| b[2]).fold(f64::INFINITY, f64::min);
+    let over = between
+        .iter()
+        .map(|b| b[5])
+        .fold(f64::NEG_INFINITY, f64::max);
+    vec![under, over]
+}
+
 /// The posts of a product standing on the floor (the view's z = 0), when
 /// it has two or more.
 pub fn find(scene: &Scene) -> Option<SetOut> {
@@ -83,12 +132,15 @@ pub fn find(scene: &Scene) -> Option<SetOut> {
         })
         .copied()
         .collect();
+    let posts = apart(posts);
     let xs = distinct(posts.iter().map(|b| (b[0] + b[3]) / 2.0).collect(), SAME);
     let ys = distinct(posts.iter().map(|b| (b[1] + b[4]) / 2.0).collect(), SAME);
     if posts.len() < 2 || xs.len() * ys.len() < 2 {
         return None;
     }
-    let tops = distinct(posts.iter().map(|b| b[5]).collect(), 5.0);
+    let mut tops: Vec<f64> = posts.iter().map(|b| b[5]).collect();
+    tops.extend(hung(&all, &posts));
+    let tops = distinct(tops, 5.0);
     Some(SetOut {
         zero: [xs[0], ys[0]],
         xs,
@@ -324,5 +376,13 @@ mod tests {
     #[test]
     fn a_lower_mark_moves_out_a_column_under_the_higher() {
         assert_eq!(columns(&[0.0, 30.0, 31.0, 32.0]), vec![0, 2, 1, 0]);
+    }
+
+    #[test]
+    fn a_tube_beside_a_mast_is_part_of_it() {
+        let mast = [0.0, 0.0, 0.0, 200.0, 200.0, 4000.0];
+        let tube = [230.0, 50.0, 0.0, 290.0, 110.0, 1500.0];
+        let other = [4000.0, 0.0, 0.0, 4200.0, 200.0, 4000.0];
+        assert_eq!(apart(vec![tube, mast, other]), vec![mast, other]);
     }
 }
