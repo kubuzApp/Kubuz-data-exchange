@@ -124,6 +124,7 @@ pub fn write(input: Input) -> Result<DrawingsExport, String> {
                 row_group: &row_group,
                 group_key: None,
                 approval: true,
+                floor: None,
             };
             let r = assembly::sheet(
                 &mut doc,
@@ -158,6 +159,7 @@ pub fn write(input: Input) -> Result<DrawingsExport, String> {
                     row_group: &row_group,
                     group_key: None,
                     approval: true,
+                    floor: None,
                 };
                 let r = assembly::sheet(
                     &mut doc, page_no, pages, meta, lang, rows, ex, ex_owner, None, &page,

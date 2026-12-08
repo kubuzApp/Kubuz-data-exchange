@@ -280,9 +280,10 @@ fn runs(
                     } {
                         b += 1;
                     }
-                    let stair_part = flights
-                        .iter()
-                        .any(|f| (f.going - pitch).abs() <= SAME && (f.rise - rise).abs() <= SAME);
+                    // A flight that climbs against the axis is one too.
+                    let stair_part = flights.iter().any(|f| {
+                        (f.going - pitch).abs() <= SAME && (f.rise - rise.abs()).abs() <= SAME
+                    });
                     if b - a >= 3 && pitch >= 1.0 && rise.abs() > SAME && !stair_part {
                         let edge_of = |i: usize| {
                             if axis == 0 {

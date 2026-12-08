@@ -659,12 +659,10 @@ pub fn overall_lines(lo_xs: &[Label], lo_ys: &[Label], line: [f64; 2], out: &mut
 pub fn line_reach(l: &Label, lmax: f64, line: f64, tick: f64, x_axis: bool) -> f64 {
     if l.overall {
         line + OVERSHOOT
-    } else if l.level > 0 {
-        tick
     } else if x_axis {
-        -x_text_bottom(0, lmax, tick)
+        -x_text_bottom(l.level, lmax, tick)
     } else {
-        -y_text_right(0, lmax, tick) + font::width(&l.text, H)
+        -y_text_right(l.level, lmax, tick) + font::width(&l.text, H)
     }
 }
 
@@ -758,6 +756,39 @@ pub fn arrow(c: &mut Content, tip: P2, u: P2) {
     c.fill();
 }
 
+/// The stretches of a projection line from `start` down to `end` (both
+/// below zero, `end` the further) left free by the texts it would cross:
+/// `across` gives a box's span along the line when the line runs through it.
+fn open_runs(
+    start: f64,
+    end: f64,
+    across: impl Fn(&[f64; 4]) -> Option<(f64, f64)>,
+    boxes: &[[f64; 4]],
+) -> Vec<(f64, f64)> {
+    let mut cuts: Vec<(f64, f64)> = boxes
+        .iter()
+        .filter_map(&across)
+        .map(|(lo, hi)| (hi + 0.4, lo - 0.4))
+        .filter(|(hi, lo)| *lo < start && *hi > end)
+        .collect();
+    cuts.sort_by(|a, b| b.0.total_cmp(&a.0));
+    let mut runs = Vec::new();
+    let mut at = start;
+    for (hi, lo) in cuts {
+        if hi < at - 0.3 {
+            runs.push((at, hi.max(end)));
+        }
+        at = at.min(lo);
+        if at <= end {
+            break;
+        }
+    }
+    if at > end + 0.3 {
+        runs.push((at, end));
+    }
+    runs
+}
+
 /// Draw the dimensions with the model origin at paper `o`.
 pub fn draw(lo: &Layout, f: &Features, c: &mut Content, o: P2) {
     let s = lo.s;
@@ -778,6 +809,7 @@ pub fn draw(lo: &Layout, f: &Features, c: &mut Content, o: P2) {
     if lo.xs.iter().chain(&lo.ys).any(|l| !l.overall) {
         c.circle(pp([0.0, 0.0]), 1.25);
     }
+    let boxes = label_boxes(lo);
     // X axis: every coordinate a short projection line with its value
     // along it; the overall length an ordinary dimension line below.
     for l in &lo.xs {
@@ -817,8 +849,21 @@ pub fn draw(lo: &Layout, f: &Features, c: &mut Content, o: P2) {
         }
         // The projection line runs on beside its value.
         let bottom = x_text_bottom(l.level, lo.x_lmax, lo.x_tick);
-        let end = if l.level == 0 { bottom } else { -lo.x_tick };
-        c.line([o[0] + l.p, top], pp([l.p, end]));
+        // A value set further out keeps its line down to it, broken where
+        // a nearer row's value stands across it.
+        for (a, b) in open_runs(
+            -lo.x_tick,
+            bottom,
+            |b| (b[0] < l.p && l.p < b[2]).then_some((b[1], b[3])),
+            &boxes,
+        ) {
+            let from = if a >= -lo.x_tick - 1e-9 {
+                [o[0] + l.p, top]
+            } else {
+                pp([l.p, a])
+            };
+            c.line(from, pp([l.p, b]));
+        }
         let base = if l.flip { l.p + 0.5 + H } else { l.p - 0.5 };
         c.text(pp([base, bottom]), H, 90.0, &l.text);
     }
@@ -859,8 +904,19 @@ pub fn draw(lo: &Layout, f: &Features, c: &mut Content, o: P2) {
         }
         let end = y_text_right(l.level, lo.y_lmax, lo.y_tick);
         let tw = font::width(&l.text, H);
-        let stop = if l.level == 0 { end - tw } else { -lo.y_tick };
-        c.line([right, o[1] + l.p], pp([stop, l.p]));
+        for (a, b) in open_runs(
+            -lo.y_tick,
+            end - tw,
+            |b| (b[1] < l.p && l.p < b[3]).then_some((b[0], b[2])),
+            &boxes,
+        ) {
+            let from = if a >= -lo.y_tick - 1e-9 {
+                [right, o[1] + l.p]
+            } else {
+                pp([a, l.p])
+            };
+            c.line(from, pp([b, l.p]));
+        }
         let base = if l.flip { l.p - 0.5 - H } else { l.p + 0.5 };
         c.text_right(o[0] + end, o[1] + base, H, &l.text);
     }

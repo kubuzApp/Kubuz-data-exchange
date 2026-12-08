@@ -568,6 +568,18 @@ A group the rest mostly hides on its sub-assembly sheet (wall rails under a
 roof: less of its lines in sight than one and a half times its pictured
 diagonal) is drawn seen through the others, as a wholly hidden one was.
 
+Round 18: a value set further out keeps its projection line down to it,
+broken where a nearer value stands across it (every value on its own
+line). A flight that climbs against the axis is known as a stair too, so
+its treads get no second going chain. The overview's pictorial shows the
+floor (z = 0) dashed under a product that stands on it. A title block's
+materials leave out bought parts and, when two lines cannot hold them,
+read "zie stuklijst". A folded blank folds from the kernel's face (the one
+flange no bend is named after), so a gutter stands as built. Spaanplaat is
+no metal. A bend order the tooling cannot reach is left to the bender, not
+written as a question on the sheet. Rolled I and H sections (IPE, HEA, HEB)
+are named by their trade name.
+
 Besides the file the export describes every sheet (`sheets`): its kind
 (`flat` or `folded`), paper, scale, where the blank sits, material, every
 chain with its stations and the features that put them there, every section

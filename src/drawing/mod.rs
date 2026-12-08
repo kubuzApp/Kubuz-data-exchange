@@ -840,7 +840,10 @@ pub fn write_drawings(view: &View, meta: &Meta) -> Result<DrawingsExport, String
         let mut m = meta.clone();
         let mut materials: Vec<&str> = Vec::new();
         for r in &merged {
-            if !r.material.is_empty() && !materials.contains(&r.material.as_str()) {
+            if r.route != lists::Route::Bought
+                && !r.material.is_empty()
+                && !materials.contains(&r.material.as_str())
+            {
                 materials.push(&r.material);
             }
         }
@@ -1183,6 +1186,11 @@ pub fn write_drawings(view: &View, meta: &Meta) -> Result<DrawingsExport, String
                 row_group: if split { &row_group } else { &class_group },
                 group_key: None,
                 approval: false,
+                floor: scene
+                    .as_ref()
+                    .map(|(sc, _, _)| sc.extents())
+                    .filter(|e| e[2] <= 0.5 && e[5] > 0.5)
+                    .map(|e| [e[0], e[1], e[3], e[4]]),
             };
             // The overview balloons each position once; split, it names
             // the groups, which the groups' own rows know.
@@ -1300,6 +1308,7 @@ pub fn write_drawings(view: &View, meta: &Meta) -> Result<DrawingsExport, String
                     row_group: &row_group,
                     group_key: Some(assemblies[*g].0.clone()),
                     approval: false,
+                    floor: None,
                 };
                 // The title block speaks of this sub-assembly: its own
                 // materials, weight and size.
@@ -1314,7 +1323,10 @@ pub fn write_drawings(view: &View, meta: &Meta) -> Result<DrawingsExport, String
                     let mut m = meta.clone();
                     let mut materials: Vec<&str> = Vec::new();
                     for r in &group_rows {
-                        if !r.material.is_empty() && !materials.contains(&r.material.as_str()) {
+                        if r.route != lists::Route::Bought
+                            && !r.material.is_empty()
+                            && !materials.contains(&r.material.as_str())
+                        {
                             materials.push(&r.material);
                         }
                     }

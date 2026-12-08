@@ -1413,9 +1413,24 @@ pub fn fold(blank: &Blank, t: f64) -> Option<Fold> {
     let flanges: Vec<usize> = (0..blank.zones.len())
         .filter(|&z| !is_bend_zone(&blank.zones[z].id))
         .collect();
-    let base = *flanges
+    // The kernel folds every flange off the face and names each bend
+    // after its flange ("BendWallA" folds "WallA"): the one flange no bend
+    // is named after is the face, which stays where the solid has it. A
+    // blank named otherwise folds from its largest flange.
+    let unnamed: Vec<usize> = flanges
         .iter()
-        .max_by(|a, b| area(&blank.zones[**a].points).total_cmp(&area(&blank.zones[**b].points)))?;
+        .copied()
+        .filter(|&z| {
+            let own = format!("Bend{}", blank.zones[z].id);
+            !blank.bends.iter().any(|b| b.zone_id == own)
+        })
+        .collect();
+    let base = match unnamed.as_slice() {
+        [one] if unnamed.len() < flanges.len() => *one,
+        _ => *flanges.iter().max_by(|a, b| {
+            area(&blank.zones[**a].points).total_cmp(&area(&blank.zones[**b].points))
+        })?,
+    };
     // Each bend's two neighbouring flanges: the zones holding a point just
     // past each edge of its zone.
     // A relief slot may sit on the line, so several points along it are
