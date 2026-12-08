@@ -5,7 +5,7 @@
 //! becomes one circle again, so that a dimension lands on a feature, never
 //! on a seam of the model.
 
-use super::pattern::{patterns, slot_of, Kind, Pattern, Slot};
+use super::pattern::{gon_of, patterns, slot_of, Gon, Kind, Pattern, Slot};
 use crate::dxf::blank::{arc_point, Blank, Seg, P2};
 
 const TOL: f64 = 1e-4;
@@ -113,6 +113,8 @@ pub struct Features {
     pub patterns: Vec<Pattern>,
     /// Slots, located by their centres.
     pub slots: Vec<Slot>,
+    /// Regular polygon cut-outs, located by their centres.
+    pub gons: Vec<Gon>,
     /// How many corners were left out as minor.
     pub minor: usize,
     pub xs: Vec<Ordinate>,
@@ -144,6 +146,10 @@ pub fn features(blank: &Blank) -> Features {
         if li != outer {
             if let Some(slot) = slot_of(li, lp) {
                 f.slots.push(slot);
+                continue;
+            }
+            if let Some(g) = gon_of(li, lp) {
+                f.gons.push(g);
                 continue;
             }
         }
@@ -620,6 +626,10 @@ impl Features {
         for (i, sl) in self.slots.iter().enumerate() {
             xs.push((sl.centre[0], format!("slot:{i}"), sl.centre));
             ys.push((sl.centre[1], format!("slot:{i}"), sl.centre));
+        }
+        for (i, g) in self.gons.iter().enumerate() {
+            xs.push((g.centre[0], format!("gon:{i}"), g.centre));
+            ys.push((g.centre[1], format!("gon:{i}"), g.centre));
         }
         // A field is located by the centres of its first and last cells;
         // holes on a pitch circle by the circle's centre.

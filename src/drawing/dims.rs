@@ -342,7 +342,24 @@ fn locatable(f: &Features, sources: &[String], n: P2) -> bool {
         let Some(c) = f.corners.get(i) else {
             return false;
         };
-        c.on_curve || edge_through(f, c.p, n)
+        c.on_curve || edge_through(f, c.p, n) || slant_end(f, c.p)
+    })
+}
+
+/// Whether a slanted line of the outline ends at `p`: a corner no edge
+/// along an axis locates, so it is set out on both chains (the foot of a
+/// slanted end, the knee of a tapered web).
+fn slant_end(f: &Features, p: P2) -> bool {
+    f.loops.iter().flatten().any(|seg| {
+        let Seg::Line { a, b } = seg else {
+            return false;
+        };
+        let l = dist(*a, *b);
+        if l <= SAME || (dist(*a, p) > SAME && dist(*b, p) > SAME) {
+            return false;
+        }
+        let u = [(b[0] - a[0]) / l, (b[1] - a[1]) / l];
+        u[0].abs() > 0.02 && u[1].abs() > 0.02
     })
 }
 
@@ -473,6 +490,7 @@ pub fn layout(f: &Features, blank_bends: &[BendLine], s: f64, lang: Lang) -> Lay
         .iter()
         .map(|ci| (ci.c, ci.r))
         .chain(f.pockets.iter().map(|p| (p.c, p.r)))
+        .chain(f.gons.iter().map(|g| (g.centre, g.flats / 2.0)))
         .chain(
             f.patterns
                 .iter()
@@ -548,7 +566,7 @@ pub fn layout(f: &Features, blank_bends: &[BendLine], s: f64, lang: Lang) -> Lay
             }
             let is_bend = sources.iter().any(|s| s.starts_with("bend:"));
             let is_hole = sources.iter().any(|s| {
-                ["circle:", "slot:", "pattern:"]
+                ["circle:", "slot:", "pattern:", "gon:"]
                     .iter()
                     .any(|k| s.starts_with(k))
             });
@@ -1011,6 +1029,33 @@ pub fn layout(f: &Features, blank_bends: &[BendLine], s: f64, lang: Lang) -> Lay
             note: None,
             members: members.iter().map(|m| (m.0, m.1)).collect(),
             dirs: Some(vec![rot(45.0), rot(-45.0), u]),
+        });
+    }
+    // Polygons of one shape and size share a callout.
+    type GonGroup = (usize, f64, Vec<(P2, P2)>);
+    let mut gons: Vec<GonGroup> = Vec::new();
+    for g in &f.gons {
+        let a = (g.flats * 10.0).round() / 10.0;
+        let m = ([g.centre[0] + g.flats / 2.0, g.centre[1]], g.centre);
+        match gons
+            .iter_mut()
+            .find(|x| x.0 == g.sides && (x.1 - a).abs() < 1e-9)
+        {
+            Some(x) => x.2.push(m),
+            None => gons.push((g.sides, a, vec![m])),
+        }
+    }
+    for (sides, a, members) in gons {
+        let n = members.len();
+        let one = super::pattern::gon_text(sides, a, lang);
+        requests.push(Request {
+            kind: "gon",
+            value: a,
+            count: n,
+            text: if n > 1 { format!("{n} × {one}") } else { one },
+            note: None,
+            members,
+            dirs: None,
         });
     }
     for p in &f.patterns {
@@ -2127,6 +2172,7 @@ pub fn draw(lo: &Layout, f: &Features, c: &mut Content, o: P2) {
         .iter()
         .map(|ci| (ci.c, ci.r))
         .chain(f.pockets.iter().map(|p| (p.c, p.r)))
+        .chain(f.gons.iter().map(|g| (g.centre, g.flats / 2.0)))
         .chain(
             f.patterns
                 .iter()
