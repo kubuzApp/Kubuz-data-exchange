@@ -854,7 +854,9 @@ def flat_problems(sheet, d, words, folded_solid, scale=1.0):
                 if txt != run_text(k, pitch, v) or abs(k * pitch - v) > 0.005 * k + 1e-6:
                     problems.append(f"{label}: run {txt!r} does not add up to {mm_text(v)}")
                 runs.setdefault(key, []).append((ts[i], ts[i + 1], k, pitch))
-            elif mm_text(v) != txt:
+            elif mm_text(v) != txt and mm_text(half_up(ts[i + 1], 1) - half_up(ts[i], 1)) != txt:
+                # A piece may read the gap of its rounded stations, so the
+                # pieces add up to the overall size as printed.
                 problems.append(f"{label}: text {txt!r} is not {mm_text(v)!r}")
             if txt not in words:
                 problems.append(f"{label}: {txt!r} not printed")

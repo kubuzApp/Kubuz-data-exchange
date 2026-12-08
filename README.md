@@ -589,6 +589,14 @@ mast: it gives no line of the set-out grid. What hangs between the posts
 clear of the floor (a gate's leaves) gets a level for its underside and its
 top.
 
+Round 20: material names follow the sheet's language (`RVS 304`,
+`Inox 304`, `Stainless 304`), and a sheet of wood, glass or concrete gets
+no deburr note. A part list or summary of bought parts only reads
+`Aankoop` for its material and gives no weight it cannot know. A channel
+or C section is drawn standing on its web. The pieces of a chain read the
+gaps between their rounded stations, so they add up to the overall size
+as printed.
+
 Besides the file the export describes every sheet (`sheets`): its kind
 (`flat` or `folded`), paper, scale, where the blank sits, material, every
 chain with its stations and the features that put them there, every section
