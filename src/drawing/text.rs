@@ -130,12 +130,8 @@ const LABELS: &[(&str, [&str; 3])] = &[
         ],
     ),
     (
-        "bend_order_blocked",
-        [
-            "Plooivolgorde: niet plooibaar met het opgegeven gereedschap, nakijken.",
-            "Bend order: not bendable with the given tooling, check.",
-            "Ordre de pliage : non pliable avec l'outillage donné, à vérifier.",
-        ],
+        "see_parts_list",
+        ["zie stuklijst", "see parts list", "voir nomenclature"],
     ),
     ("up", ["OP", "UP", "HAUT"]),
     ("down", ["NEER", "DOWN", "BAS"]),

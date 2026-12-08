@@ -283,7 +283,6 @@ fn notes(blank: &Blank, f: &Features, info: &SheetInfo, lang: Lang, sections: bo
         v.push(
             lang.t(match plan.map(|p| p.status) {
                 Some(crate::bending::Status::Planned) => "bend_order_planned",
-                Some(crate::bending::Status::Blocked) => "bend_order_blocked",
                 _ => "bend_order_manual",
             })
             .to_string(),
@@ -604,6 +603,10 @@ pub(crate) fn metal(material: &str) -> bool {
             "VSG",
             "ESG",
             "MDF",
+            "CHIPBOARD",
+            "SPAANPLAAT",
+            "PARTICLEBOARD",
+            "AGGLOMÉRÉ",
             "HPL",
             "TRESPA",
             "EPDM",
@@ -710,6 +713,9 @@ pub fn density(material: &str) -> Option<f64> {
     }
     if has(&["MDF"]) {
         return Some(750.0);
+    }
+    if has(&["CHIPBOARD", "SPAANPLAAT", "PARTICLEBOARD", "AGGLOMÉRÉ"]) {
+        return Some(650.0);
     }
     if has(&["HPL", "TRESPA"]) {
         return Some(1400.0);

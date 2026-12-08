@@ -280,6 +280,9 @@ pub fn section_name(solid: &Solid, ax: P3, wall: Option<f64>, lang: super::text:
         (4, true, _) if sq => format!("{} {}", lang.t("bar_square"), mm(hi)),
         (4, true, _) => format!("{} {} × {}", lang.t("bar_flat"), mm(hi), mm(lo)),
         (8, true, _) if tapered => format!("UPN {}", mm(hi)),
+        (_, true, _) if t.and_then(|t| trade_name(hi, lo, t)).is_some() => {
+            t.and_then(|t| trade_name(hi, lo, t)).unwrap_or_default()
+        }
         (n, true, _) => {
             let kind = match n {
                 6 => "bar_angle",
@@ -293,6 +296,71 @@ pub fn section_name(solid: &Solid, ax: P3, wall: Option<f64>, lang: super::text:
         }
         _ => format!("{} {} × {}", lang.t("bar_section"), mm(hi), mm(lo)),
     }
+}
+
+/// Rolled I and H sections by height, flange width and web (EN 10365,
+/// mm): a section that matches one is named by it.
+const ROLLED: &[(&str, f64, f64, f64)] = &[
+    ("IPE 80", 80.0, 46.0, 3.8),
+    ("IPE 100", 100.0, 55.0, 4.1),
+    ("IPE 120", 120.0, 64.0, 4.4),
+    ("IPE 140", 140.0, 73.0, 4.7),
+    ("IPE 160", 160.0, 82.0, 5.0),
+    ("IPE 180", 180.0, 91.0, 5.3),
+    ("IPE 200", 200.0, 100.0, 5.6),
+    ("IPE 220", 220.0, 110.0, 5.9),
+    ("IPE 240", 240.0, 120.0, 6.2),
+    ("IPE 270", 270.0, 135.0, 6.6),
+    ("IPE 300", 300.0, 150.0, 7.1),
+    ("IPE 330", 330.0, 160.0, 7.5),
+    ("IPE 360", 360.0, 170.0, 8.0),
+    ("IPE 400", 400.0, 180.0, 8.6),
+    ("IPE 450", 450.0, 190.0, 9.4),
+    ("IPE 500", 500.0, 200.0, 10.2),
+    ("HEA 100", 96.0, 100.0, 5.0),
+    ("HEA 120", 114.0, 120.0, 5.0),
+    ("HEA 140", 133.0, 140.0, 5.5),
+    ("HEA 160", 152.0, 160.0, 6.0),
+    ("HEA 180", 171.0, 180.0, 6.0),
+    ("HEA 200", 190.0, 200.0, 6.5),
+    ("HEA 220", 210.0, 220.0, 7.0),
+    ("HEA 240", 230.0, 240.0, 7.5),
+    ("HEA 260", 250.0, 260.0, 7.5),
+    ("HEA 280", 270.0, 280.0, 8.0),
+    ("HEA 300", 290.0, 300.0, 8.5),
+    ("HEA 320", 310.0, 300.0, 9.0),
+    ("HEA 340", 330.0, 300.0, 9.5),
+    ("HEA 360", 350.0, 300.0, 10.0),
+    ("HEA 400", 390.0, 300.0, 11.0),
+    ("HEA 450", 440.0, 300.0, 11.5),
+    ("HEA 500", 490.0, 300.0, 12.0),
+    ("HEB 100", 100.0, 100.0, 6.0),
+    ("HEB 120", 120.0, 120.0, 6.5),
+    ("HEB 140", 140.0, 140.0, 7.0),
+    ("HEB 160", 160.0, 160.0, 8.0),
+    ("HEB 180", 180.0, 180.0, 8.5),
+    ("HEB 200", 200.0, 200.0, 9.0),
+    ("HEB 220", 220.0, 220.0, 9.5),
+    ("HEB 240", 240.0, 240.0, 10.0),
+    ("HEB 260", 260.0, 260.0, 10.0),
+    ("HEB 280", 280.0, 280.0, 10.5),
+    ("HEB 300", 300.0, 300.0, 11.0),
+    ("HEB 320", 320.0, 300.0, 11.5),
+    ("HEB 340", 340.0, 300.0, 12.0),
+    ("HEB 360", 360.0, 300.0, 12.5),
+    ("HEB 400", 400.0, 300.0, 13.5),
+];
+
+/// The trade name of a rolled section `a` × `b` with web `t`, in either
+/// order of its two sides.
+fn trade_name(a: f64, b: f64, t: f64) -> Option<String> {
+    let near = |x: f64, y: f64| (x - y).abs() <= 0.3;
+    ROLLED
+        .iter()
+        .find(|(_, h, w, tw)| {
+            near(t, *tw) && ((near(a, *h) && near(b, *w)) || (near(a, *w) && near(b, *h)))
+        })
+        .map(|(n, _, _, _)| n.to_string())
 }
 
 /// The bar as the lists and the title block name it, the same on both:
@@ -485,4 +553,18 @@ fn planar_area(solid: &Solid, fi: usize, n: P3) -> Option<(f64, P3)> {
     }
     let c = [moment[0] / total, moment[1] / total, moment[2] / total];
     Some((total.abs(), c))
+}
+
+#[cfg(test)]
+mod trade_tests {
+    use super::trade_name;
+
+    #[test]
+    fn rolled_sections_by_trade_name() {
+        assert_eq!(trade_name(310.0, 300.0, 9.0).as_deref(), Some("HEA 320"));
+        assert_eq!(trade_name(300.0, 310.0, 9.0).as_deref(), Some("HEA 320"));
+        assert_eq!(trade_name(200.0, 100.0, 5.6).as_deref(), Some("IPE 200"));
+        assert_eq!(trade_name(200.0, 200.0, 9.0).as_deref(), Some("HEB 200"));
+        assert_eq!(trade_name(310.0, 300.0, 12.0), None);
+    }
 }

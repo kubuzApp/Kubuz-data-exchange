@@ -593,6 +593,14 @@ pub fn title_values(c: &mut Content, paper: Paper, lang: Lang, v: &TitleValues) 
                 c.text([x, by + cell.y + 0.3], LINE2_H, 0.0, &b);
                 return;
             }
+            // Materials that fill two lines too are all in the parts
+            // list: the cell says so instead of cutting the list short.
+            if key == "material" {
+                let see = lang.t("see_parts_list");
+                let (t, h) = shrink_to(see, cell.vh, room);
+                c.text([x, y], h, 0.0, &t);
+                return;
+            }
         }
         if cell.centre {
             c.text_centred(x, y, h, &t);

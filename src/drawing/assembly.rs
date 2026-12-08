@@ -187,6 +187,9 @@ pub struct Page<'a> {
     pub group_key: Option<String>,
     /// The approval drawing's notes instead of the workshop's (0.16.0).
     pub approval: bool,
+    /// The floor the product stands on (z = 0): its footprint `[x0, y0,
+    /// x1, y1]`, drawn dashed under the overview's pictorial.
+    pub floor: Option<[f64; 4]>,
 }
 
 /// The pictorial's lines on the sheet: outlines wide, tangent edges thin
@@ -578,6 +581,9 @@ pub fn sheet(
         origin[1] + iso.bbox[3] * s,
     ];
     draw_lines(&mut c, iso, &pm, &wide, None);
+    if let (Some(f), None) = (pg.floor, &cropped) {
+        floor_lines(&mut c, f, iso.bbox, &pm);
+    }
     // A picture closed in on a group ends where it cuts the rest: a
     // narrow zigzag line along each cut edge (ISO 128-2 type 01.1).
     if cropped.is_some() {
@@ -945,4 +951,56 @@ pub fn bom_only(
         lang.t("bom_title"),
         &[lang.t("balloon_note"), lang.t("order_note")],
     )
+}
+
+/// The floor under a pictorial (rule L04): the footprint at z = 0, a
+/// little wider than the product, dashed and kept inside the picture.
+fn floor_lines(c: &mut crate::pdf::Content, f: [f64; 4], bbox: [f64; 4], pm: &dyn Fn(P2) -> P2) {
+    let m = 0.08 * (f[2] - f[0]).max(f[3] - f[1]);
+    let (x0, y0, x1, y1) = (f[0] - m, f[1] - m, f[2] + m, f[3] + m);
+    let corners = [[x0, y0], [x1, y0], [x1, y1], [x0, y1]];
+    let p = |q: [f64; 2]| super::iso::project([q[0], q[1], 0.0]).0;
+    let pad = 0.03 * (bbox[2] - bbox[0]).max(bbox[3] - bbox[1]);
+    let b = [bbox[0] - pad, bbox[1] - pad, bbox[2] + pad, bbox[3] + pad];
+    c.save();
+    c.width(0.18);
+    c.dash(&[4.0, 1.5], 0.0);
+    for k in 0..4 {
+        let (a, e) = (p(corners[k]), p(corners[(k + 1) % 4]));
+        if let Some((a, e)) = clip_box(a, e, b) {
+            c.line(pm(a), pm(e));
+        }
+    }
+    c.restore();
+}
+
+/// The part of segment `a`-`e` inside box `b` (Liang-Barsky).
+fn clip_box(a: P2, e: P2, b: [f64; 4]) -> Option<(P2, P2)> {
+    let d = [e[0] - a[0], e[1] - a[1]];
+    let (mut t0, mut t1) = (0.0_f64, 1.0_f64);
+    for (q, r) in [
+        (-d[0], a[0] - b[0]),
+        (d[0], b[2] - a[0]),
+        (-d[1], a[1] - b[1]),
+        (d[1], b[3] - a[1]),
+    ] {
+        if q.abs() < 1e-12 {
+            if r < 0.0 {
+                return None;
+            }
+        } else {
+            let t = r / q;
+            if q < 0.0 {
+                t0 = t0.max(t);
+            } else {
+                t1 = t1.min(t);
+            }
+        }
+    }
+    (t0 < t1).then(|| {
+        (
+            [a[0] + d[0] * t0, a[1] + d[1] * t0],
+            [a[0] + d[0] * t1, a[1] + d[1] * t1],
+        )
+    })
 }
