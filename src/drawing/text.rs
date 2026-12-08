@@ -349,6 +349,14 @@ const LABELS: &[(&str, [&str; 3])] = &[
     ("plate", ["Plaat", "Plate", "Tôle"]),
     ("bought_parts", ["Aankoopdelen", "Bought parts", "Pièces achetées"]),
     (
+        "fixings",
+        [
+            "Bevestigingsmateriaal (aankoop)",
+            "Fixings (bought)",
+            "Fixations (achat)",
+        ],
+    ),
+    (
         "order_note",
         [
             "Stuktekeningen in productievolgorde: eerst enkel laser, dan laser en plooien; daarbinnen per materiaal en dikte.",

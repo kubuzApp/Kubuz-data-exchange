@@ -88,6 +88,9 @@ pub struct Meta {
     /// dimensions in the view's frame, in place of the overall sizes, the
     /// runs and the bays on the general arrangement. Empty: those.
     pub dimensions: Vec<customer_dims::CustomerDim>,
+    /// The fixings that come with the product (anchors, bolts), named in
+    /// the dossier's language: bought, listed on the cover (0.26.0).
+    pub fixings: Vec<Fixing>,
     /// What the front matter's title block says of the whole: filled from
     /// the parts, never read from the input.
     #[serde(skip)]
@@ -130,8 +133,21 @@ impl Default for Meta {
             profile: "workshop".into(),
             summary: Summary::default(),
             dimensions: Vec::new(),
+            fixings: Vec::new(),
         }
     }
+}
+
+/// One kind of fixing that comes with the product.
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Fixing {
+    pub name: String,
+    /// Size and grade, e.g. `M10 × 95, A4`.
+    pub spec: String,
+    pub qty: usize,
+    /// Per piece.
+    pub kg_each: Option<f64>,
 }
 
 #[derive(Clone, Debug, Default)]

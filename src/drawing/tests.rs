@@ -403,3 +403,16 @@ fn a_transition_flat_pattern_lists_every_fold() {
         s.chains.iter().map(|c| &c.kind).collect::<Vec<_>>()
     );
 }
+
+#[test]
+fn the_fixings_that_come_with_the_product_are_read_from_the_meta() {
+    let meta: Meta = serde_json::from_str(
+        r#"{ "fixings": [{ "name": "Keilbout", "spec": "M12 × 110, A4", "qty": 16, "kgEach": 0.14 }, { "name": "Anker", "qty": 0 }] }"#,
+    )
+    .unwrap();
+    assert_eq!(meta.fixings.len(), 2);
+    assert_eq!(meta.fixings[0].kg_each, Some(0.14));
+    let out = write_drawings(&view("deck_splash_flat"), &meta).unwrap();
+    let plain = write_drawings(&view("deck_splash_flat"), &Meta::default()).unwrap();
+    assert!(out.pdf.len() > plain.pdf.len());
+}

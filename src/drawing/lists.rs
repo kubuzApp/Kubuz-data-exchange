@@ -1009,6 +1009,23 @@ pub fn cover(doc: &mut Doc, page: usize, pages: usize, meta: &Meta, lang: Lang, 
         };
         totals.push((line, v));
     }
+    // The fixings that come with the product: bought, no sheet.
+    let fixings: Vec<&super::Fixing> = meta.fixings.iter().filter(|f| f.qty > 0).collect();
+    if !fixings.is_empty() {
+        totals.push((lang.t("fixings").to_string(), String::new()));
+        for f in fixings {
+            let name = if f.spec.is_empty() {
+                f.name.clone()
+            } else {
+                format!("{} {}", f.name, f.spec)
+            };
+            let mut v = format!("{} {}", f.qty, lang.t("pieces"));
+            if let Some(w) = f.kg_each.filter(|w| *w > 0.0) {
+                v.push_str(&format!(" · {} kg", kg(w * f.qty as f64)));
+            }
+            totals.push((format!("  {name}"), v));
+        }
+    }
     for (k, v) in &totals {
         let (t, h) = sheet::shrink_to(k, TEXT_H, 43.0);
         c.text([x0 + 1.0, y], h, 0.0, &t);

@@ -152,6 +152,8 @@ export type DrawingMeta = {
   profile?: 'workshop' | 'approval';
   /** The approval drawing's sizes (0.21.0): the product's own dimensions in the view's frame, in place of the overall sizes, runs and bays. */
   dimensions?: CustomerDimension[];
+  /** The fixings that come with the product, named in the dossier's language (0.26.0): listed on the cover as bought. */
+  fixings?: { name: string; spec?: string; qty: number; kgEach?: number | null }[];
 };
 
 export type DrawingDimension = {
