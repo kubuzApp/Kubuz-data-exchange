@@ -554,8 +554,10 @@ the corner of their grid (ISO 129-1 coordinates: x under the plan, y left of
 it, the origin circle at the zero), and level marks from the floor at ±0
 right of the elevation: the posts' tops, the top, the foundations below the
 floor and, for stairs, every landing and the storey. Levels that would draw
-on one another at the sheet's scale are one, the highest. Neither changes
-the sheet's scale.
+on one another at the sheet's scale are one, the highest. A post may
+reach the floor through the parts under it (a levelling foot). Neither
+changes the sheet's scale: the y values and the levels are left out where
+they would (a long roller conveyor keeps 1:20 and only its x set-out).
 
 Besides the file the export describes every sheet (`sheets`): its kind
 (`flat` or `folded`), paper, scale, where the blank sits, material, every

@@ -43,6 +43,25 @@ fn distinct(mut v: Vec<f64>, tol: f64) -> Vec<f64> {
     out
 }
 
+/// Whether a part reaches the floor itself or through the parts under its
+/// centre `c` (a levelling foot: threaded rod on a foot plate), at most
+/// `depth` parts down.
+fn stands(all: &[[f64; 6]], b: &[f64; 6], c: [f64; 2], depth: usize) -> bool {
+    if b[2] <= FOOT {
+        return true;
+    }
+    depth > 0
+        && all.iter().any(|o| {
+            o[2] < b[2] - 1.0
+                && o[5] >= b[2] - 5.0
+                && o[0] <= c[0] + 1.0
+                && o[3] >= c[0] - 1.0
+                && o[1] <= c[1] + 1.0
+                && o[4] >= c[1] - 1.0
+                && stands(all, o, c, depth - 1)
+        })
+}
+
 /// The posts of a product standing on the floor (the view's z = 0), when
 /// it has two or more.
 pub fn find(scene: &Scene) -> Option<SetOut> {
@@ -51,16 +70,18 @@ pub fn find(scene: &Scene) -> Option<SetOut> {
         return None;
     }
     let lz = e[5] - e[2];
-    let posts: Vec<[f64; 6]> = (0..scene.objects())
-        .map(|i| scene.bounds(i))
+    let all: Vec<[f64; 6]> = (0..scene.objects()).map(|i| scene.bounds(i)).collect();
+    let posts: Vec<[f64; 6]> = all
+        .iter()
         .filter(|b| {
             let (dx, dy, dz) = (b[3] - b[0], b[4] - b[1], b[5] - b[2]);
             dz >= TALL * lz
                 && dz >= SLENDER * dx.max(dy)
                 && dx.min(dy) >= STOUT
-                && b[2] <= FOOT
                 && b[5] > FOOT
+                && stands(&all, b, [(b[0] + b[3]) / 2.0, (b[1] + b[4]) / 2.0], 3)
         })
+        .copied()
         .collect();
     let xs = distinct(posts.iter().map(|b| (b[0] + b[3]) / 2.0).collect(), SAME);
     let ys = distinct(posts.iter().map(|b| (b[1] + b[4]) / 2.0).collect(), SAME);

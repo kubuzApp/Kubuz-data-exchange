@@ -755,7 +755,7 @@ pub fn sheet(
     let setout = plan.setout.as_ref().filter(|_| !custom_on);
     let so_x: Vec<String> = setout.map_or_else(Vec::new, |so| setout::texts(&so.xs, so.zero[0]));
     let so_y: Vec<String> = setout.map_or_else(Vec::new, |so| setout::texts(&so.ys, so.zero[1]));
-    let band_y = if so_y.len() > 1 {
+    let band_y_full = if so_y.len() > 1 {
         setout::band(&so_y)
     } else {
         0.0
@@ -843,7 +843,7 @@ pub fn sheet(
         )
     } else {
         (
-            ((nz + nl + rise_fl + ns + 1.0) * ROW + 4.0).max(band_y + going_f * ROW + 4.0),
+            (nz + nl + rise_fl + ns + 1.0) * ROW + 4.0,
             (1.0 + going_l) * ROW + 4.0,
             (ny + going_l + 1.0) * ROW + 4.0,
             rise_lr * ROW + if rise_lr > 0.0 { 2.0 } else { 0.0 },
@@ -893,18 +893,44 @@ pub fn sheet(
     let gap_v = GAP.max(reach(2, true).max(floor_w) + 2.5).max(custom_w)
         + in_gap(cd::rows(&custom, Side::FrontDown) + cd::rows(&custom, Side::TopUp))
         + going_f * ROW;
-    let fits = |s: f64| {
-        let w = left_of + lx * s + gap_h + lvl_w(s) + ly * s + right + 4.0;
+    // The y set-out takes room left of the plan beside the stair widths.
+    let extra_y = if band_y_full > 0.0 {
+        (band_y_full + going_f * ROW + 4.0 - left_of).max(0.0)
+    } else {
+        0.0
+    };
+    let fits = |s: f64, y: bool, l: bool| {
+        let w = left_of
+            + if y { extra_y } else { 0.0 }
+            + lx * s
+            + gap_h
+            + if l { lvl_w(s) } else { 0.0 }
+            + ly * s
+            + right
+            + 4.0;
         let h = above + lz * s + (gap_v + ly * s + below_top).max(below_left) + 1.0;
         w <= aw && h <= ah
     };
-    let s = super::sheet::OVERVIEW_SCALES
-        .iter()
-        .copied()
-        .find(|&s| fits(s))
-        .unwrap_or(0.01);
+    let scale_for = |y: bool, l: bool| {
+        super::sheet::OVERVIEW_SCALES
+            .iter()
+            .copied()
+            .find(|&s| fits(s, y, l))
+            .unwrap_or(0.01)
+    };
+    // The y set-out and the levels never cost the views their scale: what
+    // does not fit at the scale without them is left out.
+    let s = scale_for(false, false);
+    let (use_y, use_l) = [(true, true), (true, false), (false, true)]
+        .into_iter()
+        .find(|&(y, l)| scale_for(y, l) >= s)
+        .unwrap_or((false, false));
+    let use_y = use_y && band_y_full > 0.0;
+    let use_l = use_l && !lvls.is_empty();
+    let band_y = if use_y { band_y_full } else { 0.0 };
+    let left_of = left_of + if use_y { extra_y } else { 0.0 };
     let scale_text = text::scale(s);
-    let gap_h = gap_h + lvl_w(s);
+    let gap_h = gap_h + if use_l { lvl_w(s) } else { 0.0 };
     let w = left_of + lx * s + gap_h + ly * s + right + 4.0;
     let h = above + lz * s + (gap_v + ly * s + below_top).max(below_left) + 1.0;
     // The white that is left goes in three: before the views, between
@@ -1403,12 +1429,12 @@ pub fn sheet(
             let ps: Vec<f64> = so.xs.iter().map(|x| tp(*x, 0.0)[0]).collect();
             setout::x_ordinates(&mut c, &ps, &so_x, ty0, &[fx0, fx1]);
         }
-        if band_y > 0.0 {
+        if use_y {
             let ps: Vec<f64> = so.ys.iter().map(|y| tp(0.0, *y)[1]).collect();
             setout::y_ordinates(&mut c, &ps, &so_y, fx0, &[]);
         }
         for (axis, (vals, texts)) in [(&so.xs, &so_x), (&so.ys, &so_y)].into_iter().enumerate() {
-            if texts.len() < 2 {
+            if texts.len() < 2 || (axis == 1 && !use_y) {
                 continue;
             }
             for (v, t) in vals.iter().zip(texts) {
@@ -1426,7 +1452,7 @@ pub fn sheet(
             }
         }
     }
-    if !lvls.is_empty() {
+    if use_l {
         c.width(dims::NARROW);
         let cols = lvl_cols(s);
         let lvls = lvls_at(s);
