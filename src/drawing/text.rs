@@ -319,7 +319,7 @@ const LABELS: &[(&str, [&str; 3])] = &[
     ("route_laser", ["Laser", "Laser", "Laser"]),
     ("route_bend", ["Laser + plooien", "Laser + bending", "Laser + pliage"]),
     ("route", ["Route", "Route", "Gamme"]),
-    ("folded_part", ["geplooid stuk", "folded part", "pièce pliée"]),
+    ("folded_part", ["Geplooid stuk", "Folded part", "Pièce pliée"]),
     (
         "stair_arrival_assumed",
         [
@@ -337,15 +337,15 @@ const LABELS: &[(&str, [&str; 3])] = &[
         ],
     ),
     ("route_bought", ["Aankoop", "Bought", "Achat"]),
-    ("route_bar", ["zagen", "saw", "scier"]),
-    ("route_plate", ["plaat", "plate", "tôle"]),
+    ("route_bar", ["Zagen", "Saw", "Scier"]),
+    ("route_plate", ["Plaat", "Plate", "Tôle"]),
     ("through", ["door", "through", "traversant"]),
     ("gon_6", ["zeshoek", "hexagon", "hexagone"]),
     ("gon_8", ["achthoek", "octagon", "octogone"]),
     ("gon_n", ["{n}-hoek", "{n}-gon", "polygone à {n} côtés"]),
     ("across_flats", ["SW", "AF", "sur plats"]),
     ("depth", ["diep", "deep", "prof."]),
-    ("route_other", ["overig", "other", "autre"]),
+    ("route_other", ["Overig", "Other", "Autre"]),
     ("plate", ["Plaat", "Plate", "Tôle"]),
     ("bought_parts", ["Aankoopdelen", "Bought parts", "Pièces achetées"]),
     (

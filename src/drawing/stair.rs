@@ -338,11 +338,9 @@ pub fn draw(
         ds.push(n[0] * f.u[0] + n[1] * f.u[1]);
         gp.push(side([n[0], n[1], f.treads[i][2]]));
     }
-    if f.arrival.is_some() {
-        let n = f.along(f.nose(last), f.going);
-        ds.push(n[0] * f.u[0] + n[1] * f.u[1]);
-        gp.push(side([n[0], n[1], f.treads[last][2] + f.rise]));
-    }
+    // To the arrival, found or taken one rise up as the rise chain does.
+    ds.push(p[0] * f.u[0] + p[1] * f.u[1]);
+    gp.push(side([p[0], p[1], f.treads[last][2] + f.rise]));
     let going = pieces(&ds, &gp, "going", along_axis, view, &mut out);
     chain(c, &going, place.going.0, place.going.1);
     if show_pitch {

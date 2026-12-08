@@ -689,6 +689,8 @@ pub struct AngleDim {
     /// The `c` leg is no line of the part (a cut line's extension past
     /// the corner): drawn as an extension line too.
     pub c_line: bool,
+    /// How far the part's own line runs along `c` from the corner (view mm).
+    pub c_len: f64,
 }
 
 #[derive(Clone, Debug)]
@@ -1232,6 +1234,7 @@ fn plan_views(
                         at: [0.0, 0.0],
                         box_: [0.0; 4],
                         c_line: false,
+                        c_len: dist(corner, far),
                     });
                     // The saw is set from square: the same cut against
                     // the line square to the bar, the two adding up to 90°.
@@ -1256,6 +1259,7 @@ fn plan_views(
                         at: [0.0, 0.0],
                         box_: [0.0; 4],
                         c_line: false,
+                        c_len: dist(corner, far),
                     });
                 }
             }
@@ -1460,6 +1464,7 @@ fn plan_views(
                     at: [0.0, 0.0],
                     box_: [0.0; 4],
                     c_line: false,
+                    c_len: f64::INFINITY,
                 });
             }
         }
@@ -1855,6 +1860,19 @@ fn place_extras(v: &mut ViewPlan, s: f64) {
     let mut obstacles: Vec<P2> = Vec::new();
     for seg in v.feat.loops.iter().flatten() {
         sample(seg, s, &mut obstacles);
+    }
+    // Centre lines of tubes and side bores, as drawn: a little past the part.
+    for m in v.feat.marks.iter().chain(v.feat.symmetry.iter()) {
+        let (pa, pb) = ([m[0][0] * s, m[0][1] * s], [m[1][0] * s, m[1][1] * s]);
+        let len = dist(pa, pb);
+        if len > 1e-6 {
+            let u = [(pb[0] - pa[0]) / len, (pb[1] - pa[1]) / len];
+            sample_line(
+                [pa[0] - u[0] * AXIS_PAST, pa[1] - u[1] * AXIS_PAST],
+                [pb[0] + u[0] * AXIS_PAST, pb[1] + u[1] * AXIS_PAST],
+                &mut obstacles,
+            );
+        }
     }
     for ci in &v.feat.circles {
         let (cc, e) = ([ci.c[0] * s, ci.c[1] * s], (ci.r * s + 2.0).max(2.0));
@@ -2981,7 +2999,12 @@ pub fn sheet(
                     corner[1] + ang.a[1] * (r + 2.0),
                 ],
             );
-            if ang.c_line {
+            let along_c = [
+                ang.corner[0] + ang.c[0] * ang.c_len.min(1e6),
+                ang.corner[1] + ang.c[1] * ang.c_len.min(1e6),
+            ];
+            // A short cut line is drawn on to the arc, so the arc does not hang loose.
+            if ang.c_line || dist(corner, pm(along_c)) < r + 1.0 {
                 c.line(
                     corner,
                     [
